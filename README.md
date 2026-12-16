@@ -5,15 +5,20 @@
 
 ## 入口
 
+- **Git Log 里导出某次提交的部分文件（推荐）**：在 Git Log 选中提交，右侧改动文件列表里
+  多选文件（⇧/⌘ 点选），按 `⌘C` 复制，再按 **`⌘⌥⇧X`**（Windows/Linux：`Ctrl+Alt+Shift+X`），
+  插件按文件名在后端项目里找到这些文件直接导出。快捷键可在 Settings › Keymap 里改。
 - `⌘⇧A` 搜 “PatchExport”，或 **Tools** 菜单 → 「PatchExport: 导出增量补丁…」
-- **Git 分支右键 › PatchExport**
+- **Git 分支右键**
   - 「导出此分支最新一次提交的文件」：导出该分支最新那个提交改动的文件
   - 「导出 HEAD 相对此分支的改动」：导出当前分支从与该分支分叉以来的所有改动
 - **项目树右键 › PatchExport › 导出选中文件为增量补丁**：选中的文件或目录
   （目录会展开成其中所有文件）直接导出，不经过 git
 
 注：OpenIDEA 插件 API（核对到 v0.1.60 和 2026-12-15 nightly，API 1.23）
-没有「Git 提交记录右键」扩展点，只有分支右键 `git.branch.context` 和分支
+没有「Git 提交记录右键」和「Git Log 改动文件列表右键」扩展点（已提
+[l0ng-ai/openidea#10646](https://github.com/l0ng-ai/openidea/issues/10646)），所以用剪贴板衔接。
+同样没有提交记录右键扩展点，只有分支右键 `git.branch.context` 和分支
 弹窗 `git.branches.popup`。要导出任意一个提交，用命令里的「从提交记录里选
 一条」，或在分支上右键导出它的最新提交。
 
@@ -28,7 +33,8 @@
 5. 选是否同时导出 `.java` 源码（放在补丁的 `src/` 下）
 6. 选输出目录 → Maven 编译 → 收集 → 通知结果（按钮可在 Finder / 资源管理器中定位）
 
-第 3–6 步会记住上次的选择，上次选的那项排在最前面，直接回车即可。
+勾选文件时默认「全部导出」，也可以「挑选文件…」。第 3–6 步只在第一次需要一步步选，
+之后会先问「按上次设置导出」，回车即可。
 
 ## 收集规则
 
@@ -60,7 +66,7 @@ openidea-plugin build        # 产出 dist/plugin.wasm 并做一次 check
 **装到别的机器 / 发给同事**：
 
 ```bash
-openidea-plugin pack         # 产出 lin.patch-export-0.4.0.oiplugin（未签名）
+openidea-plugin pack         # 产出 lin.patch-export-0.5.0.oiplugin（未签名）
 ```
 
 OpenIDEA → **Settings › Plugins** → 齿轮菜单 → **Install Plugin from Package
@@ -74,7 +80,7 @@ openidea-plugin pack --key lin.key --publisher lin
 （发布者 `lin` 只能签 `lin.*` 开头的插件 id，本插件 id 是 `lin.patch-export`。）
 
 安装后在 Settings › Plugins → PatchExport → Review Permissions → Allow：
-`project.read`、`vcs.read`、`storage`（记住选项）和 `process:sh`。
+`project.read`、`vcs.read`、`storage`（记住选项）、`clipboard.read`（读取 ⌘C 复制的文件名）和 `process:sh`。
 `process:sh` 是高风险权限，因为要跑 git / mvn / zip。
 
 版本要求：OpenIDEA 插件 API 1.22 及以上（OpenIDEA v0.1.60 是 1.23）。

@@ -7,6 +7,8 @@
 #                                   第一行输出 REPO=<后端仓库绝对路径>，之后每行一个相对文件
 #   export.sh export <结构> <zip:yes/no> <输出目录> <源码:yes/no>
 #                                   从 stdin 读要导出的文件清单，编译并收集
+#   export.sh match                 从 stdin 读文件名或路径，第一行 REPO=…，之后是匹配到的文件，
+#                                   找不到的输出 MISSING=<名字>
 #   export.sh reveal <路径>         在系统文件管理器中定位
 # 基准：
 #   WORKTREE         未提交的改动（含未跟踪文件）
@@ -133,6 +135,25 @@ case "$MODE" in
       ( cd "$(git rev-parse --show-toplevel)" && changed_files "${2:-WORKTREE}" ) > "$TMP/all" 2>/dev/null || :
       echo "OUTSIDE=$(grep -c . "$TMP/all" || true)"
     fi
+    ;;
+  match)
+    # 从 stdin 读文件名或路径（Git Log 改动列表里 ⌘C 复制出来的是文件名），
+    # 在后端仓库的 git 文件里找对应的文件
+    enter_repo
+    echo "REPO=$REPO"
+    cat > "$TMP/names"
+    { $GIT ls-files; $GIT ls-files --others --exclude-standard; } | sort -u > "$TMP/tracked"
+    while IFS= read -r n; do
+      n=$(printf '%s' "$n" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+      [ -n "$n" ] || continue
+      case "$n" in
+        */*)  # 路径：按结尾匹配
+          awk -v n="$n" '{ l=length(n); if ($0 == n || (length($0) > l && substr($0, length($0)-l) == "/" n)) print }' "$TMP/tracked" > "$TMP/hit" ;;
+        *)    # 文件名
+          awk -v n="$n" '{ k=split($0, a, "/"); if (a[k] == n) print }' "$TMP/tracked" > "$TMP/hit" ;;
+      esac
+      if grep -q . "$TMP/hit"; then cat "$TMP/hit"; else echo "MISSING=$n"; fi
+    done < "$TMP/names" | awk '!seen[$0]++'
     ;;
   expand)
     cat > "$TMP/sel"

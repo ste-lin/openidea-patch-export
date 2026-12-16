@@ -1,17 +1,18 @@
 //! PatchExport — OpenIDEA 增量补丁导出插件（Maven 项目）。
 //!
-//! 交互参考 IDEA 的 MyPatcher：
-//! 1. 选基准：未提交改动 / 最近一次提交 / 从提交记录里选一条 / 手动输入；
-//!    或在 Git 分支上右键：导出该分支最新一次提交的文件，或该分支到 HEAD 的改动；
-//!    或在项目树里选中文件/目录右键直接导出
-//! 2. 勾选要导出的改动文件（多选列表）
-//! 3. 选包路径结构：`classes/…`（默认）/ `WEB-INF/classes/…` / 纯包路径
-//! 4. 选是否压缩成 zip、是否附带 .java 源码（都会记住上次的选择）
-//! 5. 选输出目录，编译并收集 class + 资源 + webapp 文件，弹通知告知结果
+//! 入口：
+//! - Git Log 里多选改动文件 → ⌘C → ⌘⌥⇧X：导出剪贴板里的这些文件
+//! - Git 分支右键：导出该分支最新一次提交的文件，或 HEAD 相对该分支的改动
+//! - 项目树右键：导出选中的文件 / 目录
+//! - Tools 菜单 / ⇧⌘A：选基准（未提交改动、最近提交、提交列表、手动输入）
 //!
-//! 注：OpenIDEA 插件 API（截至 1.23）没有「Git 提交记录右键」菜单扩展点，
-//! 只有分支相关的 `git.branch.context` / `git.branches.popup`。所以
-//! 「导出某次提交」放在分支右键（该分支最新一次提交）和命令里的提交列表。
+//! 之后：确认文件（默认全部）→ 沿用上次设置或重新选择（目录结构、zip、源码、
+//! 输出目录）→ Maven 编译、收集 class / 资源 / webapp 文件 → 通知结果。
+//!
+//! 注：OpenIDEA 插件 API（截至 1.23）没有 Git Log 提交行、改动文件列表的
+//! 右键扩展点，所以用剪贴板衔接（见 l0ng-ai/openidea#10646）。
+//! OpenIDEA 不显示命令返回的文字，也不显示「权限拒绝」类错误，
+//! 所以结果和失败原因一律由插件自己弹通知。
 
 use openidea_plugin::host::{self, Project};
 use openidea_plugin::{
@@ -20,20 +21,77 @@ use openidea_plugin::{
 
 const EXPORT_SCRIPT: &str = include_str!("export.sh");
 
-/// 基准
+/// 文件从哪来
 enum Base {
-    /// 让用户在弹窗里选
+    /// 让用户在弹窗里选基准
     Ask,
-    /// 已经确定（WORKTREE / COMMIT:<rev> / RANGE:<ref> / AUTO:<文本>）
+    /// 已经确定的基准（WORKTREE / COMMIT:<rev> / RANGE:<ref> / AUTO:<文本>）
     Given(String),
     /// 项目树里选中的文件，不走 git
     Selection(Vec<String>),
+    /// 剪贴板里的文件名（Git Log 改动列表 ⌘C）
+    Clipboard,
+}
+
+/// 拼回脚本：第一个参数是段数，随后是各段，再后面是给脚本的参数
+const BOOTSTRAP: &str = r#"n=$1; shift; s=; while [ "$n" -gt 0 ]; do s="$s$1"; shift; n=$((n-1)); done; eval "$s""#;
+
+/// 按字节切段，不切断 UTF-8 字符
+fn script_chunks(script: &str, max: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = script;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(max);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
 }
 
 #[derive(Default)]
 struct PatchExport;
 
-/// 提示用户并结束本次命令。命令的返回文字 IDE 不会显示，所以要用通知。
+/// 导出设置
+struct Settings {
+    structure: String,
+    zip: String,
+    source: String,
+    outdir: String,
+}
+
+impl Settings {
+    fn load() -> Option<Self> {
+        Some(Self {
+            structure: remembered("last.structure")?,
+            zip: remembered("last.zip")?,
+            source: remembered("last.source")?,
+            outdir: remembered("last.outdir")?,
+        })
+    }
+
+    fn save(&self) {
+        remember("last.structure", &self.structure);
+        remember("last.zip", &self.zip);
+        remember("last.source", &self.source);
+        remember("last.outdir", &self.outdir);
+    }
+
+    fn summary(&self) -> String {
+        let structure = match self.structure.as_str() {
+            "webinf" => "WEB-INF/classes",
+            "package" => "纯包路径",
+            _ => "classes",
+        };
+        let zip = if self.zip == "yes" { "zip" } else { "文件夹" };
+        let source = if self.source == "yes" { "，带源码" } else { "" };
+        format!("{structure}，{zip}{source}，输出到 {}", self.outdir)
+    }
+}
+
+/// 提示用户并结束本次命令。
 fn tell(message: &str) -> Result<Option<String>, Error> {
     host::notify(NotificationLevel::Warning, "PatchExport", message);
     Ok(None)
@@ -47,7 +105,7 @@ fn describe_base(base: &str) -> String {
     match base.split_once(':') {
         Some(("COMMIT", "HEAD")) => "最近一次提交".into(),
         Some(("COMMIT", r)) if r.starts_with("refs/") => format!("分支 {} 的最新一次提交", short(r)),
-        Some(("COMMIT", r)) => format!("提交 {}", &r[..r.len().min(10)]),
+        Some(("COMMIT", r)) => format!("提交 {}", r.chars().take(10).collect::<String>()),
         Some(("RANGE", r)) => format!("HEAD 相对分支 {} 的改动", short(r)),
         Some(("AUTO", r)) => r.to_string(),
         _ => "未提交的改动".into(),
@@ -74,10 +132,23 @@ fn last_first(items: Vec<PickItem>, key: &str) -> Vec<PickItem> {
     first
 }
 
+/// 脚本输出里的 `REPO=` 行和文件行
+fn split_repo(out: &str) -> (Option<String>, Vec<String>) {
+    let mut repo = None;
+    let mut rest = Vec::new();
+    for line in out.lines().filter(|l| !l.is_empty()) {
+        match line.strip_prefix("REPO=") {
+            Some(r) => repo = Some(r.to_string()),
+            None => rest.push(line.to_string()),
+        }
+    }
+    (repo, rest)
+}
+
 impl PatchExport {
     /// 跑内置脚本到结束。用 `host::start` 而不是 `run_process`：
-    /// 一次调用最多 60 秒，Maven 编译可能更久；这里每秒检查一次取消并
-    /// 汇报进度，这样时限会续上，取消按钮也能真的停掉进程。
+    /// 一次调用默认只有 5 秒，开着任务时 60 秒且每次汇报都会续上；
+    /// 每秒汇报一次进度，取消按钮也能真的停掉进程。
     fn run_script(
         &self,
         project: &Project,
@@ -86,7 +157,26 @@ impl PatchExport {
         repo: Option<&str>,
         task: Option<&host::Task>,
     ) -> Result<String, Error> {
-        let mut cmd = host::Command::new("sh").arg("-c").arg(EXPORT_SCRIPT).arg("patch-export");
+        let local;
+        let task = match task {
+            Some(t) => t,
+            None => {
+                local = host::begin_task("PatchExport", true);
+                local.report(0, None, Some("读取 Git 改动…"));
+                &local
+            }
+        };
+        // OpenIDEA 限制每个进程参数最多 4096 字节，脚本比这大：切成几段传进去，
+        // 由一小段引导代码拼回来再 eval，后面的参数照常给脚本用
+        let chunks = script_chunks(EXPORT_SCRIPT, 4000);
+        let mut cmd = host::Command::new("sh")
+            .arg("-c")
+            .arg(BOOTSTRAP)
+            .arg("patch-export")
+            .arg(&chunks.len().to_string());
+        for c in &chunks {
+            cmd = cmd.arg(c);
+        }
         for a in args {
             cmd = cmd.arg(a);
         }
@@ -102,20 +192,18 @@ impl PatchExport {
         let mut stdout = String::new();
         let mut stderr = String::new();
         let status = loop {
-            let chunk = child.wait(1000)?;
+            let chunk = child.wait(500)?;
             stdout.push_str(&chunk.stdout);
             stderr.push_str(&chunk.stderr);
             if let Some(status) = chunk.status {
                 break status;
             }
-            if let Some(task) = task {
-                if task.is_cancelled() {
-                    let _ = child.kill();
-                    return Err(Error::Cancelled);
-                }
-                let last = stdout.lines().last().unwrap_or("处理中…");
-                task.report(0, None, Some(last));
+            if task.is_cancelled() {
+                let _ = child.kill();
+                return Err(Error::Cancelled);
             }
+            let last = stdout.lines().last().unwrap_or("处理中…");
+            task.report(0, None, Some(last));
         };
         if status == 0 {
             Ok(stdout)
@@ -159,74 +247,44 @@ impl PatchExport {
         }
     }
 
-    fn export(&self, ctx: &Invocation, base: Base) -> Result<Option<String>, Error> {
-        let project = ctx
-            .project()
-            .ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
-
-        // 1. 要导出的文件
-        let (selected, repo) = match base {
-            Base::Selection(paths) => {
-                if paths.is_empty() {
-                    return tell("没有选中文件");
-                }
-                let out =
-                    self.run_script(&project, &["expand"], Some(&paths.join("\n")), None, None)?;
-                let mut lines = out.lines();
-                let repo = lines
-                    .next()
-                    .and_then(|l| l.strip_prefix("REPO="))
-                    .map(str::to_string)
-                    .ok_or_else(|| Error::Failed("没找到所选文件所在的 Maven 项目".into()))?;
-                let files: Vec<String> =
-                    lines.filter(|l| !l.is_empty()).map(str::to_string).collect();
-                if files.is_empty() {
-                    return tell("所选目录里没有文件");
-                }
-                (files, Some(repo))
+    /// 改动列表：默认全部导出，也可以挑选
+    fn confirm_files(&self, title: &str, files: Vec<String>) -> Result<Option<Vec<String>>, Error> {
+        let n = files.len();
+        let preview: Vec<&str> = files
+            .iter()
+            .take(3)
+            .map(|f| f.rsplit('/').next().unwrap_or(f))
+            .collect();
+        let more = if n > 3 { format!(" 等 {n} 个") } else { String::new() };
+        let choices = vec![
+            PickItem::new("all", &format!("全部导出（{n} 个文件）"))
+                .description(&format!("{}{more}", preview.join("、"))),
+            PickItem::new("pick", "挑选文件…"),
+        ];
+        match host::pick(title, &choices)?.as_deref() {
+            Some("all") => Ok(Some(files)),
+            Some(_) => {
+                let items: Vec<PickItem> = files.iter().map(|f| PickItem::new(f, f)).collect();
+                host::pick_many("勾选要导出的文件", &items)
             }
-            other => {
-                let base = match other {
-                    Base::Given(b) => b,
-                    _ => match self.pick_base(&project)? {
-                        Some(b) => b,
-                        None => return Ok(None),
-                    },
-                };
-                let list = self.run_script(&project, &["list", &base], None, None, None)?;
-                let mut repo_dir = String::new();
-                let mut outside = 0usize;
-                let mut files: Vec<PickItem> = Vec::new();
-                for line in list.lines().filter(|l| !l.is_empty()) {
-                    if let Some(r) = line.strip_prefix("REPO=") {
-                        repo_dir = r.to_string();
-                    } else if let Some(n) = line.strip_prefix("OUTSIDE=") {
-                        outside = n.trim().parse().unwrap_or(0);
-                    } else {
-                        files.push(PickItem::new(line, line));
-                    }
-                }
-                if files.is_empty() {
-                    let what = describe_base(&base);
-                    return tell(&if outside > 0 {
-                        format!(
-                            "{what}没有改到后端 Maven 项目 {repo_dir} 里的文件（有 {outside} 个改动在它外面，比如前端），没有可导出的内容。"
-                        )
-                    } else {
-                        format!("{what}在后端 Maven 项目 {repo_dir} 里没有改动文件（已删除的文件不算）。")
-                    });
-                }
-                let Some(selected) = host::pick_many("勾选要导出的文件", &files)? else {
-                    return Ok(None);
-                };
-                if selected.is_empty() {
-                    return tell("没有勾选任何文件");
-                }
-                (selected, None)
-            }
-        };
+            None => Ok(None),
+        }
+    }
 
-        // 2. 包路径结构
+    /// 导出设置：有上次的设置就一键沿用
+    fn settings(&self, project: &Project) -> Result<Option<Settings>, Error> {
+        if let Some(last) = Settings::load() {
+            let choices = vec![
+                PickItem::new("last", "按上次设置导出").description(&last.summary()),
+                PickItem::new("change", "修改设置…"),
+            ];
+            match host::pick("导出设置", &choices)?.as_deref() {
+                Some("last") => return Ok(Some(last)),
+                Some(_) => {}
+                None => return Ok(None),
+            }
+        }
+
         let structures = last_first(
             vec![
                 PickItem::new("classes", "classes/com/…（从 classes 开始）"),
@@ -238,8 +296,6 @@ impl PatchExport {
         let Some(structure) = host::pick("补丁包目录结构", &structures)? else {
             return Ok(None);
         };
-
-        // 3. 是否压缩（用两个明确的选项，避免「取消」被误解成中止）
         let zips = last_first(
             vec![
                 PickItem::new("yes", "压缩成 zip")
@@ -248,11 +304,9 @@ impl PatchExport {
             ],
             "last.zip",
         );
-        let Some(do_zip) = host::pick("压缩成 zip？", &zips)? else {
+        let Some(zip) = host::pick("压缩成 zip？", &zips)? else {
             return Ok(None);
         };
-
-        // 4. 是否附带源码（MyPatcher 的「导出源码」）
         let sources = last_first(
             vec![
                 PickItem::new("no", "只导出 class 和资源"),
@@ -260,28 +314,120 @@ impl PatchExport {
             ],
             "last.source",
         );
-        let Some(with_source) = host::pick("是否附带源码？", &sources)? else {
+        let Some(source) = host::pick("是否附带源码？", &sources)? else {
             return Ok(None);
         };
-
-        // 5. 输出目录（默认上次的目录）
         let root = project.root().unwrap_or_else(|_| ".".into());
         let initial = remembered("last.outdir").unwrap_or(root);
         let Some(outdir) = host::pick_directory("选择补丁输出目录", Some(&initial))? else {
             return Ok(None);
         };
-        remember("last.structure", &structure);
-        remember("last.zip", &do_zip);
-        remember("last.source", &with_source);
-        remember("last.outdir", &outdir);
+        Ok(Some(Settings { structure, zip, source, outdir }))
+    }
 
-        // 6. 编译 + 收集（长任务：每秒续一次时限，可取消）
+    fn export(&self, ctx: &Invocation, base: Base) -> Result<Option<String>, Error> {
+        let project = ctx
+            .project()
+            .ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
+
+        // 1. 要导出的文件
+        let (files, repo, title) = match base {
+            Base::Selection(paths) => {
+                if paths.is_empty() {
+                    return tell("没有选中文件");
+                }
+                let out =
+                    self.run_script(&project, &["expand"], Some(&paths.join("\n")), None, None)?;
+                let (repo, files) = split_repo(&out);
+                let repo = repo.ok_or_else(|| Error::Failed("没找到所选文件所在的 Maven 项目".into()))?;
+                if files.is_empty() {
+                    return tell("所选目录里没有文件");
+                }
+                (files, Some(repo), "导出选中的文件".to_string())
+            }
+            Base::Clipboard => {
+                let text = host::read_clipboard()?.text.unwrap_or_default();
+                if text.trim().is_empty() {
+                    return tell(
+                        "剪贴板里没有文件名。请先在 Git Log 右侧的改动文件列表里选中文件，按 ⌘C 复制，再按 ⌘⌥⇧X。",
+                    );
+                }
+                let out = self.run_script(&project, &["match"], Some(&text), None, None)?;
+                let (repo, lines) = split_repo(&out);
+                let (missing, files): (Vec<String>, Vec<String>) =
+                    lines.into_iter().partition(|l| l.starts_with("MISSING="));
+                let missing: Vec<&str> =
+                    missing.iter().map(|m| m.trim_start_matches("MISSING=")).collect();
+                if files.is_empty() {
+                    return tell(&format!(
+                        "剪贴板里的内容在后端 Maven 项目 {} 里找不到对应文件：{}",
+                        repo.unwrap_or_default(),
+                        missing.join("、")
+                    ));
+                }
+                if !missing.is_empty() {
+                    host::notify(
+                        NotificationLevel::Info,
+                        "PatchExport",
+                        &format!("这些在后端项目里找不到，已跳过：{}", missing.join("、")),
+                    );
+                }
+                (files, repo, "导出剪贴板中的文件".to_string())
+            }
+            other => {
+                let base = match other {
+                    Base::Given(b) => b,
+                    _ => match self.pick_base(&project)? {
+                        Some(b) => b,
+                        None => return Ok(None),
+                    },
+                };
+                let out = self.run_script(&project, &["list", &base], None, None, None)?;
+                let (repo, lines) = split_repo(&out);
+                let mut outside = 0usize;
+                let mut files = Vec::new();
+                for line in lines {
+                    match line.strip_prefix("OUTSIDE=") {
+                        Some(n) => outside = n.trim().parse().unwrap_or(0),
+                        None => files.push(line),
+                    }
+                }
+                let what = describe_base(&base);
+                let repo_dir = repo.unwrap_or_default();
+                if files.is_empty() {
+                    return tell(&if outside > 0 {
+                        format!(
+                            "{what}没有改到后端 Maven 项目 {repo_dir} 里的文件（有 {outside} 个改动在它外面，比如前端），没有可导出的内容。"
+                        )
+                    } else {
+                        format!("{what}在后端 Maven 项目 {repo_dir} 里没有改动文件（已删除的文件不算）。")
+                    });
+                }
+                (files, None, format!("导出{what}"))
+            }
+        };
+
+        // 2. 确认文件（默认全部）
+        let Some(selected) = self.confirm_files(&title, files)? else {
+            return Ok(None);
+        };
+        if selected.is_empty() {
+            return tell("没有勾选任何文件");
+        }
+
+        // 3. 设置（可一键沿用上次）
+        let Some(settings) = self.settings(&project)? else {
+            return Ok(None);
+        };
+        settings.save();
+
+        // 4. 编译 + 收集（长任务：可取消）
         let task = host::begin_task("导出增量补丁", true);
         task.report(0, None, Some("Maven 编译并收集 class…"));
         let stdin = selected.join("\n");
         let summary = self.run_script(
             &project,
-            &["export", &structure, &do_zip, &outdir, &with_source],
+            &["export", &settings.structure, &settings.zip, &settings.outdir, &settings.source],
             Some(&stdin),
             repo.as_deref(),
             Some(&task),
@@ -297,7 +443,6 @@ impl PatchExport {
             Some(path) => {
                 let action = NotificationAction::new("在文件管理器中显示", "reveal-result")
                     .argument(path.clone());
-                // 通知带按钮：点击在 Finder（macOS）/ 资源管理器（Windows）中定位 zip
                 let _ = host::notify_with_actions(
                     NotificationLevel::Info,
                     "增量补丁已导出",
@@ -326,26 +471,25 @@ impl Plugin for PatchExport {
         };
         let result = match id {
             "export" => self.export(ctx, Base::Ask),
+            "export-clipboard" => self.export(ctx, Base::Clipboard),
             // Git 分支右键：导出当前 HEAD 相对该分支的改动
-            "export-from-branch" => self.export(ctx, Base::Given(format!("RANGE:{}", branch_ref()?))),
+            "export-from-branch" => branch_ref().and_then(|r| self.export(ctx, Base::Given(format!("RANGE:{r}")))),
             // Git 分支右键：导出该分支最新一次提交的文件
-            "export-branch-tip" => self.export(ctx, Base::Given(format!("COMMIT:{}", branch_ref()?))),
+            "export-branch-tip" => branch_ref().and_then(|r| self.export(ctx, Base::Given(format!("COMMIT:{r}")))),
             // 项目树右键：导出选中的文件 / 目录
             "export-selected" => self.export(ctx, Base::Selection(ctx.selected_paths())),
             // 通知按钮回调：在 Finder / 资源管理器中定位导出的文件
-            "reveal-result" => {
+            "reveal-result" => (|| {
                 let project = ctx
                     .project()
                     .ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
                 let path = arg.ok_or_else(|| Error::Failed("没有要定位的文件".into()))?;
                 self.run_script(&project, &["reveal", path], None, None, None)?;
                 Ok(None)
-            }
+            })(),
             _ => Err(Error::NotFound(format!("command {id}"))),
         };
-        // IDE 对「权限不足」类错误不弹通知（它以为会有授权弹窗），
-        // 换成普通错误，让用户看得到原因
-        // 所以失败原因一律由插件自己弹通知，不依赖 IDE
+        // IDE 对「权限拒绝」类错误不弹通知，失败原因一律由插件自己弹
         match result {
             Ok(v) => Ok(v),
             Err(Error::Cancelled) => Ok(None),

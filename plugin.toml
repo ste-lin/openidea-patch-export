@@ -1,6 +1,6 @@
 id = "lin.patch-export"
 name = "PatchExport 增量补丁导出"
-version = "0.4.1"
+version = "0.5.0"
 description = "增量补丁导出（incremental patch export）：类似 IDEA 的 MyPatcher，选基准提交、在分支上右键导出最新提交、在项目树里右键导出选中文件，勾选改动文件、选包路径结构、确认是否压缩，把 Maven 项目改动的 .class（含内部类）、资源和 webapp 文件打包成增量部署/热修复补丁 zip。macOS 压缩自动排除 .DS_Store / __MACOSX，支持 Windows。"
 license = "MIT"
 categories = ["tools", "vcs"]
@@ -9,18 +9,29 @@ engines.openidea = "^1.22"
 wasm = "dist/plugin.wasm"
 
 [capabilities]
-required = ["project.read", "vcs.read", "process:sh", "storage"]
+required = ["project.read", "vcs.read", "process:sh", "storage", "clipboard.read"]
 
 [capabilities.reasons]
 "project.read" = "定位当前打开的项目根目录，在其中查找 Maven 后端仓库。"
 "vcs.read" = "在 Git 分支右键菜单中获取所选分支，导出该分支的提交或改动。"
 "process:sh" = "运行内置脚本：git 查改动、Maven 编译、收集 class 并打包 zip。"
 "storage" = "记住上次选的目录结构、是否压缩、是否带源码和输出目录。"
+"clipboard.read" = "读取你在 Git Log 改动文件列表里用 ⌘C 复制的文件名，只在你运行「导出剪贴板中的文件」时读取。"
 
 [[contributes.commands]]
 id = "export"
 title = "PatchExport: 导出增量补丁…"
 category = "PatchExport"
+
+[[contributes.commands]]
+id = "export-clipboard"
+title = "PatchExport: 导出剪贴板中的文件（Git Log 里 ⌘C 复制的）…"
+category = "PatchExport"
+
+[[contributes.keymaps]]
+command = "export-clipboard"
+key = "Ctrl+Alt+Shift+X"
+mac = "Meta+Alt+Shift+X"
 
 [[contributes.commands]]
 id = "export-from-branch"
