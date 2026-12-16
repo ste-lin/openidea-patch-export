@@ -89,9 +89,27 @@ openidea-plugin pack --key lin.key --publisher lin
 
 （发布者 `lin` 只能签 `lin.*` 开头的插件 id，本插件 id 是 `lin.patch-export`。）
 
-安装后在 Settings › Plugins → PatchExport → Review Permissions → Allow：
-`project.read`、`vcs.read`、`storage`（记住选项）、`clipboard.read`（读取 ⌘C 复制的文件名）和 `process:sh`。
-`process:sh` 是高风险权限，因为要跑 git / mvn / zip。
+安装后在 Settings › Plugins → PatchExport → Review Permissions → Allow。
+
+## 权限说明 / Permissions
+
+| 权限 | 为什么需要 |
+|---|---|
+| `process:sh`（高风险） | 插件的全部工作都由内置脚本 `src/export.sh` 完成，用 `sh` 运行：`git diff` / `git log` 查改动和提交，`mvn compile`（或项目自带 `mvnw`）编译，`find` / `cp` 收集 class，`zip`（Windows 上用 PowerShell `Compress-Archive`）打包，`open -R` / `explorer` / `xdg-open` 在文件管理器中定位结果。脚本随包分发、源码公开，不联网、不改动项目源码，只写输出目录和 Maven 的 `target/`。 |
+| `clipboard.read` | 读取你在 Git Log 里复制的提交号或文件名，只在按 ⌘⌥⇧X 或点「读剪贴板」时读取。 |
+| `vcs.read` | 在 Git 分支右键菜单里拿到所选分支。 |
+| `project.read` | 找到当前项目根目录和其中的 Maven 后端仓库。 |
+| `storage` | 记住上次的目录结构、是否压缩、是否带源码、输出目录。 |
+
+English: PatchExport exports incremental deployment patches for Maven projects
+(changed `.class` files including inner classes, resources and webapp files)
+from uncommitted changes, one or more commits, a branch, or files selected in the
+Project view. `process:sh` runs the bundled, open-source script `src/export.sh`,
+which calls `git`, `mvn`/`mvnw`, `find`, `cp`, `zip` (PowerShell `Compress-Archive`
+on Windows) and the OS file manager; it makes no network requests and only writes
+to the chosen output folder and Maven's `target/`. `clipboard.read` reads copied
+commit hashes or file names, only when the user presses the shortcut or the
+dialog's "read clipboard" button.
 
 版本要求：OpenIDEA 插件 API 1.22 及以上（OpenIDEA v0.1.60 是 1.23）。
 
