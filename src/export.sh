@@ -13,6 +13,7 @@
 # 基准：
 #   WORKTREE         未提交的改动（含未跟踪文件）
 #   COMMIT:<rev>     这一个提交的改动（相对它的第一个父提交；根提交也可以）
+#   COMMITS:<a b c>  多个提交的改动合在一起（空格或逗号分隔）
 #   RANGE:<ref>      当前 HEAD 相对 <ref> 的改动（从两者分叉点算起）
 #   AUTO:<文本>      手动输入：是分支名就按 RANGE，否则按 COMMIT
 # 环境变量 PATCH_REPO：指定后端仓库目录（不设则自动查找）
@@ -78,7 +79,7 @@ GIT="git -c core.quotepath=off"
 resolve_base() {
   b="$1"
   case "$b" in
-    WORKTREE|COMMIT:*|RANGE:*) printf '%s' "$b"; return ;;
+    WORKTREE|COMMIT:*|COMMITS:*|RANGE:*) printf '%s' "$b"; return ;;
     AUTO:*) t="${b#AUTO:}" ;;
     *) t="$b" ;;
   esac
@@ -111,6 +112,16 @@ changed_files() {
         # 根提交没有父提交
         $GIT diff-tree -r --root --no-commit-id --name-only --relative --diff-filter=d "$c"
       fi
+      ;;
+    COMMITS:*)
+      # 多个提交（空格或逗号分隔）：各自的改动合在一起；不在本仓库的提交号输出 MISSING=
+      for c in $(printf '%s' "${base#COMMITS:}" | tr ',' ' '); do
+        if git rev-parse --verify -q "$c^{commit}" >/dev/null; then
+          changed_files "COMMIT:$c"
+        else
+          echo "MISSING=$c"
+        fi
+      done | sort -u
       ;;
     RANGE:*)
       r="${base#RANGE:}"
@@ -210,8 +221,10 @@ case "$MODE" in
         echo "Maven 编译失败（上面是最后 40 行输出）" >&2; exit 1; }
     fi
 
-    OUT="$OUTDIR/patch-$(date +%Y%m%d-%H%M%S)"
-    mkdir -p "$OUT"
+    # 先在临时目录里按补丁结构摆好，最后再决定打包哪一层
+    OUT="$TMP/stage"
+    mkdir -p "$OUT" "$OUTDIR"
+    OUTDIR=$(cd "$OUTDIR" && pwd -P)
     : > "$TMP/count"
 
     put() { # put <源文件> <补丁内路径> <说明>
@@ -271,21 +284,37 @@ case "$MODE" in
     # 清掉 macOS 系统文件，避免进补丁包
     find "$OUT" \( -name '.DS_Store' -o -name '._*' \) -exec rm -f {} +
 
+    # 打包哪一层：文件都在结构的顶层目录里（classes / WEB-INF）时，
+    # 包名就叫这个目录名，包里直接是它的内容（例如 classes.zip 里直接是 com/…）；
+    # 纯包路径结构，或者还带了 Web 资源/源码，就把整个补丁根打成 patch.zip
+    TOP="${PREFIX%%/*}"
+    NAME=patch; ROOT="$OUT"
+    if [ -n "$TOP" ] && [ "$(ls -A "$OUT")" = "$TOP" ]; then
+      NAME="$TOP"; ROOT="$OUT/$TOP"
+    fi
+
     if [ "$DO_ZIP" = "yes" ]; then
+      DEST="$OUTDIR/$NAME.zip"
+      rm -f "$DEST"   # 同名包直接覆盖
       if command -v zip >/dev/null 2>&1; then
         # COPYFILE_DISABLE 防止 zip 写入 __MACOSX 资源叉；-x 再兜底排除
-        ( cd "$OUTDIR" && COPYFILE_DISABLE=1 zip -qr "$(basename "$OUT").zip" "$(basename "$OUT")" \
-            -x '*.DS_Store' '__MACOSX/*' '*/._*' )
+        ( cd "$ROOT" && COPYFILE_DISABLE=1 zip -qr "$DEST" . -x '*.DS_Store' '__MACOSX/*' '*/._*' )
       else
-        # Windows（Git Bash 通常没有 zip）：用 PowerShell Compress-Archive
-        WIN_OUT=$(cygpath -w "$OUT" 2>/dev/null || echo "$OUT")
-        powershell.exe -NoProfile -Command "Compress-Archive -Force -Path '$WIN_OUT' -DestinationPath '$WIN_OUT.zip'" >/dev/null
+        # Windows（Git Bash 通常没有 zip）：用 PowerShell Compress-Archive，打包目录里的内容
+        WIN_ROOT=$(cygpath -w "$ROOT" 2>/dev/null || echo "$ROOT")
+        WIN_DEST=$(cygpath -w "$DEST" 2>/dev/null || echo "$DEST")
+        powershell.exe -NoProfile -Command "Compress-Archive -Force -Path '$WIN_ROOT\\*' -DestinationPath '$WIN_DEST'" >/dev/null
       fi
-      echo "完成：$OUT.zip（$count 个文件，已排除 .DS_Store/__MACOSX）"
-      echo "RESULT_PATH=$OUT.zip"
+      echo "完成：$DEST（$count 个文件，已覆盖同名旧包）"
+      echo "RESULT_PATH=$DEST"
     else
-      echo "完成：$OUT（$count 个文件，未压缩）"
-      echo "RESULT_PATH=$OUT"
+      # 不压缩时输出同名目录；已有同名目录就加序号，不动你原来的文件
+      DEST="$OUTDIR/$NAME"; i=2
+      while [ -e "$DEST" ]; do DEST="$OUTDIR/$NAME-$i"; i=$((i+1)); done
+      mkdir -p "$DEST"
+      cp -R "$ROOT"/. "$DEST"/
+      echo "完成：$DEST（$count 个文件，未压缩）"
+      echo "RESULT_PATH=$DEST"
     fi
     ;;
   *)
