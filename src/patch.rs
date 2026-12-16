@@ -203,6 +203,11 @@ pub fn list(io: &dyn Io, repo: &str, base: &str) -> R<Listing> {
     for b in &bases {
         files.extend(diff_names(io, repo, b, true)?);
     }
+    // 系统生成的垃圾文件（未跟踪又没被 .gitignore 排除时会出现）不列出来
+    files.retain(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        !matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") && !name.starts_with("._")
+    });
     files.sort();
     files.dedup();
     let mut outside = 0;
