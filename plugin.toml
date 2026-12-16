@@ -50,12 +50,10 @@ command = "export"
 [[contributes.menus]]
 menu = "git.branch.context"
 command = "export-branch-tip"
-submenu = "PatchExport"
 
 [[contributes.menus]]
 menu = "git.branch.context"
 command = "export-from-branch"
-submenu = "PatchExport"
 
 [[contributes.menus]]
 menu = "git.branches.popup"
