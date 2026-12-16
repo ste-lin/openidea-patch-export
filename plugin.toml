@@ -1,23 +1,23 @@
 id = "lin.patch-export"
 name = "PatchExport 增量补丁导出"
-version = "0.7.2"
-description = "增量补丁导出（incremental patch export），类似 IDEA 的 MyPatcher：在一个对话框里选好来源（未提交改动、某个提交、多个提交号、项目树选中的文件），勾选文件、选目录结构和输出目录，把 Maven 项目改动的 .class（含内部类）、资源和 webapp 文件打包成 classes.zip 等增量部署补丁。支持 Git Log 复制提交号后 ⌘⌥⇧X 直接导出、主工具栏按钮、分支右键、项目树右键。"
+version = "0.8.0"
+description = "增量补丁导出（incremental patch export），类似 IDEA 的 MyPatcher：在一个对话框里选好来源（未提交改动、某个提交、多个提交号、项目树选中的文件），勾选文件、选目录结构，把 Maven 项目改动的 .class（含内部类）、资源和 webapp 文件打包成 classes.zip 等增量部署补丁。支持 Git Log 复制提交号后 ⌘⌥⇧X 直接导出、主工具栏按钮、分支右键、项目树右键。"
 homepage = "https://github.com/ste-lin/openidea-patch-export"
-change-notes = "0.7.2：Windows 找不到 sh 时给出中文处理步骤。0.7.1：导出改为居中对话框，一页选完且有默认值；支持多个提交号；zip 按结构命名（classes.zip 里直接是 com/）；修复多选时漏掉最后一个文件；新增主工具栏按钮。"
+change-notes = "0.8.0：不再依赖 sh，Windows 装了 Git 即可使用；zip 由插件生成，点导出后选择保存位置；内部类从 class 文件里读取，更准确。导出前请先在 IDE 里编译。"
 icon = "icons/export.svg"
 license = "MIT"
 categories = ["tools", "vcs"]
-# SDK v0.1.60 编出来的组件是插件 API 1.22，所以至少要 1.22（hidden 命令也要 1.22）
+# SDK v0.1.60 编出来的组件是插件 API 1.22，所以至少要 1.22
 engines.openidea = "^1.22"
 wasm = "dist/plugin.wasm"
 
 [capabilities]
-required = ["project.read", "vcs.read", "process:sh", "storage", "clipboard.read"]
+required = ["project.read", "vcs.read", "process:git", "storage", "clipboard.read"]
 
 [capabilities.reasons]
 "project.read" = "定位当前打开的项目根目录，在其中查找 Maven 后端仓库。"
 "vcs.read" = "在 Git 分支右键菜单中获取所选分支，导出该分支的提交或改动。"
-"process:sh" = "运行内置脚本：git 查改动、Maven 编译、收集 class 并打包 zip。"
+"process:git" = "运行 git 列出改动文件和提交（git diff / git log / git ls-files），只读，不改动仓库。"
 "storage" = "记住上次选的目录结构、是否压缩、是否带源码和输出目录。"
 "clipboard.read" = "读取你在 Git Log 里复制的提交号或改动文件名，只在你按 ⌘⌥⇧X 或点「读剪贴板」时读取。"
 
@@ -58,12 +58,6 @@ category = "PatchExport"
 id = "export-selected"
 title = "PatchExport: 导出选中文件为增量补丁…"
 category = "PatchExport"
-
-[[contributes.commands]]
-id = "reveal-result"
-title = "PatchExport: 在文件管理器中显示补丁"
-category = "PatchExport"
-hidden = true
 
 [[contributes.menus]]
 menu = "tools"

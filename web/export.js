@@ -19,7 +19,7 @@
     busy = on;
     document.body.classList.toggle("busy", on);
     $("export").disabled = on || !checked.some(Boolean);
-    $("export").textContent = on ? "导出中…" : "导出";
+    $("export").textContent = on ? "导出中…" : "导出…";
     if (text) $("status").textContent = text;
   }
 
@@ -31,17 +31,14 @@
   }
 
   function renderStructures() {
-    const zip = $("zip").checked;
     const sel = $("structure");
-    const current = sel.value || (state.settings && state.settings.structure) || "classes";
     sel.textContent = "";
     for (const s of state.structures) {
       const o = document.createElement("option");
       o.value = s.key;
-      o.textContent = zip ? s.zip : s.dir;
+      o.textContent = s.label;
       sel.appendChild(o);
     }
-    sel.value = current;
   }
 
   function renderList() {
@@ -84,7 +81,7 @@
     $("all").checked = n > 0 && x === n;
     $("all").indeterminate = x > 0 && x < n;
     $("export").disabled = busy || x === 0;
-    $("status").textContent = `已选 ${x} / ${n} 个文件 · 输出到 ${$("outdir").value}`;
+    $("status").textContent = `已选 ${x} / ${n} 个文件`;
   }
 
   function render(s) {
@@ -115,16 +112,38 @@
     $("hashes").value = s.hashes || "";
     showNote(s.note, false);
 
+    renderStructures();
     if (s.settings) {
-      $("zip").checked = !!s.settings.zip;
       $("source-code").checked = !!s.settings.source;
-      $("outdir").value = s.settings.outdir || "";
-      $("structure").value = "";
-      renderStructures();
       $("structure").value = s.settings.structure;
     }
     renderList();
     setBusy(false);
+  }
+
+  // 插件打好的 zip：弹出「另存为」，保存后告诉插件路径
+  async function save(msg) {
+    const bin = atob(msg.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (msg.warnings) showNote(msg.warnings, false);
+    setBusy(true, `已打包 ${msg.count} 个文件，选择保存位置…`);
+    let path = null;
+    try {
+      path = await openidea.saveFile({ name: msg.name, data: bytes });
+    } catch (e) {
+      setBusy(false);
+      showNote("保存失败：" + (e && e.message ? e.message : e), true);
+      updateCounts();
+      return;
+    }
+    if (!path) {
+      setBusy(false);
+      updateCounts();
+      $("status").textContent = "已取消保存，可以重新点「导出…」";
+      return;
+    }
+    send("saved", path);
   }
 
   openidea.onMessage((text) => {
@@ -132,7 +151,7 @@
     try { msg = JSON.parse(text); } catch (_) { return; }
     switch (msg.op) {
       case "state": render(msg); break;
-      case "outdir": $("outdir").value = msg.value; updateCounts(); break;
+      case "save": save(msg); break;
       case "busy": setBusy(true, msg.text); break;
       case "idle": setBusy(false); updateCounts(); break;
       case "error": setBusy(false); showNote(msg.message, true); updateCounts(); break;
@@ -161,23 +180,13 @@
     state.files.forEach((f, i) => { if (!q || f.toLowerCase().includes(q)) checked[i] = on; });
     renderList();
   });
-  $("zip").addEventListener("change", renderStructures);
-  $("outdir").addEventListener("input", updateCounts);
-  $("browse").addEventListener("click", () => send("browse", $("outdir").value));
   $("cancel").addEventListener("click", () => openidea.dialog.close());
   $("export").addEventListener("click", () => {
     const picked = checked.map((c, i) => (c ? i : -1)).filter((i) => i >= 0);
     if (!picked.length || busy) return;
     showNote(state.note, false);
-    setBusy(true, "Maven 编译并收集 class…");
-    send(
-      "export",
-      $("structure").value,
-      $("zip").checked ? "yes" : "no",
-      $("source-code").checked ? "yes" : "no",
-      $("outdir").value.trim(),
-      picked.join(","),
-    );
+    setBusy(true, "收集 class 并打包…");
+    send("export", $("structure").value, $("source-code").checked ? "yes" : "no", picked.join(","));
   });
 
   send("ready");

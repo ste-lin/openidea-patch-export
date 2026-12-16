@@ -1,6 +1,6 @@
 [package]
 name = "openidea-patch-export"
-version = "0.7.2"
+version = "0.8.0"
 edition = "2021"
 publish = false
 
@@ -11,6 +11,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.60" }
+base64 = "0.22"
+crc32fast = "1"
+miniz_oxide = "0.8"
 
 [profile.release]
 opt-level = "s"
