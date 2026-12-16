@@ -1,6 +1,6 @@
 id = "lin.patch-export"
 name = "PatchExport 增量补丁导出"
-version = "0.6.0"
+version = "0.7.0"
 description = "增量补丁导出（incremental patch export）：类似 IDEA 的 MyPatcher，选基准提交、在分支上右键导出最新提交、在项目树里右键导出选中文件，勾选改动文件、选包路径结构、确认是否压缩，把 Maven 项目改动的 .class（含内部类）、资源和 webapp 文件打包成增量部署/热修复补丁 zip。macOS 压缩自动排除 .DS_Store / __MACOSX，支持 Windows。"
 license = "MIT"
 categories = ["tools", "vcs"]
@@ -18,11 +18,12 @@ required = ["project.read", "vcs.read", "process:sh", "storage", "clipboard.read
 "storage" = "记住上次选的目录结构、是否压缩、是否带源码和输出目录。"
 "clipboard.read" = "读取你在 Git Log 改动文件列表里用 ⌘C 复制的文件名，只在你运行「导出剪贴板中的文件」时读取。"
 
-[[contributes.views]]
+[[contributes.dialogs]]
 id = "export"
-title = "PatchExport"
-icon = "plugin"
-location = "right"
+title = "PatchExport 导出增量补丁"
+web = "web/export.html"
+width = 860
+height = 680
 
 [[contributes.commands]]
 id = "export"

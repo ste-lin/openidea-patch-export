@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PatchExport</title>
+<link rel="stylesheet" href="export.css">
+</head>
+<body>
+<main>
+  <section class="row">
+    <label class="key" for="base">来源</label>
+    <div class="grow">
+      <select id="base"></select>
+      <span id="source" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="row">
+    <label class="key" for="hashes">提交号</label>
+    <div class="grow inline">
+      <input id="hashes" type="text" placeholder="可粘贴多个，空格或逗号分隔，回车列出文件" spellcheck="false">
+      <button id="list-hashes" type="button">列出文件</button>
+      <button id="clipboard" type="button" title="读取剪贴板里的提交号或文件名">读剪贴板</button>
+    </div>
+  </section>
+
+  <div id="note" class="note" hidden></div>
+
+  <section class="files">
+    <div class="files-head">
+      <label class="check"><input id="all" type="checkbox"> <span id="count">文件</span></label>
+      <input id="filter" type="search" placeholder="筛选" spellcheck="false">
+    </div>
+    <ul id="list"></ul>
+  </section>
+
+  <section class="row">
+    <label class="key" for="structure">目录结构</label>
+    <div class="grow"><select id="structure"></select></div>
+  </section>
+
+  <section class="row">
+    <span class="key">选项</span>
+    <div class="grow inline">
+      <label class="check"><input id="zip" type="checkbox"> 压缩成 zip（同名旧包覆盖）</label>
+      <label class="check"><input id="source-code" type="checkbox"> 附带 .java 源码</label>
+    </div>
+  </section>
+
+  <section class="row">
+    <label class="key" for="outdir">输出目录</label>
+    <div class="grow inline">
+      <input id="outdir" type="text" spellcheck="false">
+      <button id="browse" type="button">浏览…</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span id="status" class="muted"></span>
+  <span class="spacer"></span>
+  <button id="cancel" type="button">取消</button>
+  <button id="export" type="button" class="primary">导出</button>
+</footer>
+<script src="export.js"></script>
+</body>
+</html>

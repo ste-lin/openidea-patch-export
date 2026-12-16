@@ -1,6 +1,6 @@
 //! PatchExport — OpenIDEA 增量补丁导出插件（Maven 项目）。
 //!
-//! 所有入口都打开同一个「PatchExport」面板，在一页里选完：来源（未提交改动 /
+//! 所有入口都弹出同一个「PatchExport」对话框，在一页里选完：来源（未提交改动 /
 //! 某个提交 / 多个提交号）、要导出的文件（默认全选）、目录结构、是否压缩、
 //! 是否带源码、输出目录（都记住上次的值），点「导出」即可。
 //!
@@ -16,7 +16,7 @@
 //! 所以结果和失败原因一律由插件自己弹通知。
 
 use openidea_plugin::host::{self, Project};
-use openidea_plugin::views::{Body, Button, Field, FieldValue, View, ViewEvent, Viewport, Views};
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{Error, Invocation, NotificationAction, NotificationLevel, Plugin, register_plugin};
 
 const EXPORT_SCRIPT: &str = include_str!("export.sh");
@@ -245,7 +245,19 @@ impl PatchExport {
     }
 
     /// 根据来源算出文件，放进面板并打开面板
+    /// 打开导出对话框：先算好文件，再弹出来
     fn open(&mut self, ctx: &Invocation, base: Base) -> Result<(), Error> {
+        let Some(pending) = self.prepare(ctx, base)? else { return Ok(()) };
+        self.pending = Some(pending);
+        host::reveal_view(VIEW)?;
+        // 对话框已经开着时 reveal 什么也不做，直接把新内容推过去；
+        // 刚打开的对话框会在页面就绪后发 ready 再要一次
+        let _ = host::post_view_message(VIEW, &self.state_json());
+        Ok(())
+    }
+
+    /// 根据来源算出要导出的文件
+    fn prepare(&mut self, ctx: &Invocation, base: Base) -> Result<Option<Pending>, Error> {
         let project = ctx.project().ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
         if self.settings.is_none() {
             self.settings = Some(Settings::load(Some(&project)));
@@ -254,19 +266,20 @@ impl PatchExport {
             Base::Selection(paths) => {
                 if paths.is_empty() {
                     tell("没有选中文件")?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 let out = self.run_script(&project, &["expand"], Some(&paths.join("\n")), None, None)?;
                 let (repo, files) = split_repo(&out);
                 let repo = repo.ok_or_else(|| Error::Failed("没找到所选文件所在的 Maven 项目".into()))?;
                 let note = files.is_empty().then(|| "所选目录里没有文件".to_string());
-                Pending::new("项目树里选中的文件".into(), Some(repo), files, note)
+                let what = format!("项目树里选中的 {} 项", paths.len());
+                Pending::new(what, Some(repo), files, note)
             }
             Base::Clipboard => {
                 let text = host::read_clipboard()?.text.unwrap_or_default();
                 if text.trim().is_empty() {
                     tell("剪贴板是空的。请先在 Git Log 里复制提交号（可多个），或在右侧改动文件列表里选中文件按 ⌘C，再按 ⌘⌥⇧X。")?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 match commit_hashes(&text) {
                     Some(hashes) => {
@@ -288,10 +301,7 @@ impl PatchExport {
                 p
             }
         };
-        self.pending = Some(pending);
-        host::reveal_view(VIEW)?;
-        host::refresh_view(VIEW);
-        Ok(())
+        Ok(Some(pending))
     }
 
     /// 来源下拉：未提交的改动 + 最近 30 条提交
@@ -360,15 +370,11 @@ impl PatchExport {
 
     fn do_export(&mut self, ctx: &Invocation) -> Result<(), Error> {
         let project = ctx.project().ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
-        let Some(p) = &self.pending else {
-            tell("还没有要导出的文件")?;
-            return Ok(());
-        };
+        let p = self.pending.as_ref().ok_or_else(|| Error::Failed("还没有要导出的文件".into()))?;
         let selected: Vec<&str> =
             p.files.iter().zip(&p.checked).filter(|(_, c)| **c).map(|(f, _)| f.as_str()).collect();
         if selected.is_empty() {
-            tell("没有勾选任何文件")?;
-            return Ok(());
+            return Err(Error::Failed("没有勾选任何文件".into()));
         }
         let s = self.settings.get_or_insert_with(|| Settings::load(Some(&project)));
         s.save();
@@ -395,152 +401,120 @@ impl PatchExport {
         Ok(())
     }
 
-    fn on_event(&mut self, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
-        match event {
-            ViewEvent::Button(id) => match id.as_str() {
-                "export" => self.do_export(ctx)?,
-                "clipboard" => self.open(ctx, Base::Clipboard)?,
-                "commits" => self.open(ctx, Base::Ask)?,
-                "browse" => {
-                    let s = self.settings.get_or_insert_with(|| Settings::load(ctx.project().as_ref()));
-                    if let Some(dir) = host::pick_directory("选择补丁输出目录", Some(&s.outdir))? {
-                        s.outdir = dir;
-                        s.save();
-                    }
+    /// 对话框页面发来的消息（每行一个字段，第一行是操作）
+    fn on_message(&mut self, text: &str, ctx: &Invocation) -> Result<(), Error> {
+        let mut lines = text.split('\n');
+        let op = lines.next().unwrap_or_default();
+        match op {
+            "ready" => {}
+            "close" => return Ok(()),
+            "base" => {
+                let key = lines.next().unwrap_or_default().to_string();
+                let project = ctx.project().ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
+                let bases = self.pending.as_ref().map(|p| p.bases.clone()).unwrap_or_default();
+                self.hashes.clear();
+                self.pending = Some(self.list_base(&project, &key, bases)?);
+            }
+            "hashes" => {
+                let value = lines.collect::<Vec<_>>().join(" ");
+                let hashes = commit_hashes(&value)
+                    .ok_or_else(|| Error::Failed("提交号要是 7–40 位的十六进制，多个用空格或逗号分开".into()))?;
+                let project = ctx.project().ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
+                self.hashes = hashes.join(" ");
+                let bases = self.pending.as_ref().map(|p| p.bases.clone()).unwrap_or_default();
+                let mut p = self.list_base(&project, &format!("COMMITS:{}", self.hashes), Vec::new())?;
+                p.bases = bases;
+                self.pending = Some(p);
+            }
+            "clipboard" => {
+                if let Some(p) = self.prepare(ctx, Base::Clipboard)? {
+                    self.pending = Some(p);
                 }
-                "all" | "none" => {
-                    if let Some(p) = &mut self.pending {
-                        p.checked.iter_mut().for_each(|c| *c = id == "all");
-                    }
+            }
+            "commits" => {
+                if let Some(p) = self.prepare(ctx, Base::Ask)? {
+                    self.hashes.clear();
+                    self.pending = Some(p);
                 }
-                _ => {}
-            },
-            ViewEvent::Field(key, value) => {
-                let on = value == "true";
-                if let Some(i) = key.strip_prefix("f:").and_then(|i| i.parse::<usize>().ok()) {
-                    if let Some(c) = self.pending.as_mut().and_then(|p| p.checked.get_mut(i)) {
-                        *c = on;
-                    }
-                } else if key == "base" {
-                    let project = ctx.project().ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
-                    let bases = self.pending.as_ref().map(|p| p.bases.clone()).unwrap_or_default();
-                    if let Some((b, _)) = bases.iter().find(|(_, label)| *label == value).cloned() {
-                        self.pending = Some(self.list_base(&project, &b, bases)?);
-                    }
-                } else if key == "hashes" {
-                    self.hashes = value.clone();
-                    if let Some(hashes) = commit_hashes(&value) {
-                        let project = ctx.project().ok_or_else(|| Error::Failed("没有打开的项目".into()))?;
-                        self.hashes = hashes.join(" ");
-                        let bases = self.pending.as_ref().map(|p| p.bases.clone()).unwrap_or_default();
-                        let mut p = self.list_base(&project, &format!("COMMITS:{}", self.hashes), Vec::new())?;
-                        p.bases = bases;
-                        self.pending = Some(p);
-                    }
-                } else {
-                    let s = self.settings.get_or_insert_with(|| Settings::load(ctx.project().as_ref()));
-                    match key.as_str() {
-                        "structure" => {
-                            if let Some((k, _, _)) = STRUCTURES.iter().find(|(_, z, d)| *z == value || *d == value) {
-                                s.structure = k.to_string();
-                            }
-                        }
-                        "zip" => s.zip = on,
-                        "source" => s.source = on,
-                        "outdir" => s.outdir = value.trim().to_string(),
-                        _ => return Ok(()),
-                    }
-                    s.save();
+            }
+            "browse" => {
+                let current = lines.next().unwrap_or_default().to_string();
+                if let Some(dir) = host::pick_directory("选择补丁输出目录", Some(&current))? {
+                    let _ = host::post_view_message(VIEW, &format!(r#"{{"op":"outdir","value":{}}}"#, js(&dir)));
                 }
+                return Ok(());
+            }
+            "export" => {
+                // export / 结构 / zip / 源码 / 输出目录 / 勾选的序号（逗号分隔）
+                let structure = lines.next().unwrap_or("classes").to_string();
+                let zip = lines.next() == Some("yes");
+                let source = lines.next() == Some("yes");
+                let outdir = lines.next().unwrap_or_default().trim().to_string();
+                let picked: Vec<usize> =
+                    lines.next().unwrap_or_default().split(',').filter_map(|i| i.trim().parse().ok()).collect();
+                if outdir.is_empty() {
+                    return Err(Error::Failed("请填写输出目录".into()));
+                }
+                if !STRUCTURES.iter().any(|(k, _, _)| *k == structure) {
+                    return Err(Error::Failed(format!("未知的目录结构 {structure}")));
+                }
+                self.settings = Some(Settings { structure, zip, source, outdir });
+                if let Some(p) = &mut self.pending {
+                    p.checked = (0..p.files.len()).map(|i| picked.contains(&i)).collect();
+                }
+                let _ = host::post_view_message(VIEW, r#"{"op":"busy","text":"Maven 编译并收集 class…"}"#);
+                self.do_export(ctx)?;
+                let _ = host::post_view_message(VIEW, r#"{"op":"done"}"#);
+                return Ok(());
             }
             _ => return Ok(()),
         }
-        host::refresh_view(VIEW);
+        let _ = host::post_view_message(VIEW, &self.state_json());
         Ok(())
     }
 
-    fn render_view(&mut self, ctx: &Invocation) -> View {
-        let s = self.settings.get_or_insert_with(|| Settings::load(ctx.project().as_ref()));
-        let toolbar = |v: View, can_export: bool| {
-            v.button(Button::new("export", "导出").icon("run").enabled(can_export))
-                .button(Button::new("clipboard", "读取剪贴板").icon("add"))
-                .button(Button::new("commits", "按提交选择").icon("refresh"))
-                .button(Button::new("all", "全选"))
-                .button(Button::new("none", "全不选"))
-                .button(Button::new("browse", "选择输出目录…").icon("settings"))
+    /// 给对话框页面的完整状态
+    fn state_json(&self) -> String {
+        let s = self.settings.as_ref();
+        let mut out = String::from(r#"{"op":"state""#);
+        let field = |out: &mut String, k: &str, v: String| {
+            out.push_str(&format!(",\"{k}\":{v}"));
         };
-        let mut fields = Vec::new();
-        let (checked, total) = match &self.pending {
-            Some(p) => (p.checked.iter().filter(|c| **c).count(), p.files.len()),
-            None => (0, 0),
-        };
-        match &self.pending {
-            None => fields.push(Field::new(
-                "help",
-                "说明",
-                FieldValue::readonly_text(
-                    "在 Git Log 里复制提交号（可多个）或改动文件名，按 ⌘⌥⇧X；\n\
-                     或在下面粘贴提交号；或点上方「按提交选择」。\n\
-                     分支右键、项目树右键也会打开这里。",
-                    true,
-                ),
-            )),
-            Some(p) => {
-                if !p.bases.is_empty() {
-                    let labels: Vec<String> = p.bases.iter().map(|(_, l)| l.clone()).collect();
-                    let current = p
-                        .base
-                        .as_ref()
-                        .and_then(|b| p.bases.iter().find(|(k, _)| k == b))
-                        .map(|(_, l)| l.clone())
-                        .unwrap_or_else(|| "（按提交号）".into());
-                    let mut options = labels;
-                    if p.base.is_none() {
-                        options.insert(0, current.clone());
-                    }
-                    fields.push(Field::new("base", "来源", FieldValue::Choice(options, current)));
-                } else {
-                    fields.push(Field::new("source", "来源", FieldValue::label(&p.source)));
-                }
-            }
-        }
-        fields.push(Field::new(
-            "hashes",
-            "提交号（可多个，空格分隔）",
-            FieldValue::Text(self.hashes.clone()),
-        ));
+        let list = |items: &mut dyn Iterator<Item = String>| format!("[{}]", items.collect::<Vec<_>>().join(","));
         if let Some(p) = &self.pending {
-            if let Some(note) = &p.note {
-                fields.push(Field::new("note", "提示", FieldValue::readonly_text(note, true)));
-            }
-            if total > 0 {
-                fields.push(Field::new("count", "文件", FieldValue::label(&format!("已选 {checked} / {total} 个"))));
-            }
-            for (i, (f, c)) in p.files.iter().zip(&p.checked).enumerate() {
-                fields.push(Field::new(&format!("f:{i}"), f, FieldValue::Checkbox(*c)));
-            }
-        }
-        let current = STRUCTURES
-            .iter()
-            .find(|(k, _, _)| *k == s.structure)
-            .unwrap_or(&STRUCTURES[0]);
-        let pick = |t: &(&str, &str, &str)| if s.zip { t.1.to_string() } else { t.2.to_string() };
-        fields.push(Field::new(
-            "structure",
-            "目录结构",
-            FieldValue::Choice(STRUCTURES.iter().map(pick).collect(), pick(current)),
-        ));
-        fields.push(Field::new("zip", "压缩成 zip（同名旧包会被覆盖）", FieldValue::Checkbox(s.zip)));
-        fields.push(Field::new("source", "附带 .java 源码（放在 src/ 下）", FieldValue::Checkbox(s.source)));
-        fields.push(Field::new("outdir", "输出目录", FieldValue::Text(s.outdir.clone())));
-
-        let status = if total > 0 {
-            format!("已选 {checked} / {total} 个文件 · 输出到 {}", s.outdir)
+            field(&mut out, "source", js(&p.source));
+            field(&mut out, "bases", list(&mut p.bases.iter().map(|(k, l)| format!(r#"{{"key":{},"label":{}}}"#, js(k), js(l)))));
+            field(&mut out, "base", p.base.as_deref().map_or("null".into(), js));
+            field(&mut out, "note", p.note.as_deref().map_or("null".into(), js));
+            field(&mut out, "files", list(&mut p.files.iter().map(|f| js(f))));
+            field(&mut out, "checked", list(&mut p.checked.iter().map(|c| c.to_string())));
         } else {
-            format!("输出到 {}", s.outdir)
-        };
-        toolbar(View::new(Body::Form(fields)), checked > 0).status(&status)
+            field(&mut out, "files", "[]".into());
+        }
+        field(&mut out, "hashes", js(&self.hashes));
+        field(&mut out, "structures", list(&mut STRUCTURES.iter().map(|(k, z, d)| {
+            format!(r#"{{"key":{},"zip":{},"dir":{}}}"#, js(k), js(z), js(d))
+        })));
+        if let Some(s) = s {
+            field(
+                &mut out,
+                "settings",
+                format!(
+                    r#"{{"structure":{},"zip":{},"source":{},"outdir":{}}}"#,
+                    js(&s.structure),
+                    s.zip,
+                    s.source,
+                    js(&s.outdir)
+                ),
+            );
+        }
+        out.push('}');
+        out
     }
+}
+
+fn js(s: &str) -> String {
+    format!("\"{}\"", openidea_plugin::text::escape_json(s))
 }
 
 impl Pending {
@@ -554,16 +528,17 @@ impl Pending {
 fn report(result: Result<(), Error>) {
     match result {
         Ok(()) | Err(Error::Cancelled) => {}
-        Err(e) => {
-            let message = match e {
-                Error::Denied(what) => format!(
-                    "权限不足（{what}）。请到 Settings › Plugins › PatchExport 点 Review Permissions 授权，\
-                     并确认当前项目已信任（不在 Restricted Mode）。"
-                ),
-                other => other.to_string(),
-            };
-            host::notify(NotificationLevel::Error, "PatchExport 出错", &message);
-        }
+        Err(e) => host::notify(NotificationLevel::Error, "PatchExport 出错", &error_text(e)),
+    }
+}
+
+fn error_text(e: Error) -> String {
+    match e {
+        Error::Denied(what) => format!(
+            "权限不足（{what}）。请到 Settings › Plugins › PatchExport 点 Review Permissions 授权，\
+             并确认当前项目已信任（不在 Restricted Mode）。"
+        ),
+        other => other.to_string(),
     }
 }
 
@@ -599,14 +574,28 @@ impl Plugin for PatchExport {
 }
 
 impl Views for PatchExport {
-    fn render(&mut self, _view: &str, _viewport: Option<Viewport>, ctx: &Invocation) -> Result<View, Error> {
-        Ok(self.render_view(ctx))
+    fn render(&mut self, _view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
+        Ok(View::message("PatchExport"))
     }
 
     fn handle(&mut self, _view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
-        let result = self.on_event(event, ctx);
-        report(result);
-        host::refresh_view(VIEW);
+        if event.closed() {
+            self.pending = None;
+            self.hashes.clear();
+            return Ok(());
+        }
+        let ViewEvent::Message(text) = event else { return Ok(()) };
+        if let Err(e) = self.on_message(&text, ctx) {
+            if matches!(e, Error::Cancelled) {
+                let _ = host::post_view_message(VIEW, r#"{"op":"idle"}"#);
+                return Ok(());
+            }
+            let message = error_text(e);
+            // 优先在对话框里显示；对话框已关就弹通知
+            if host::post_view_message(VIEW, &format!(r#"{{"op":"error","message":{}}}"#, js(&message))).is_err() {
+                host::notify(NotificationLevel::Error, "PatchExport 出错", &message);
+            }
+        }
         Ok(())
     }
 }
