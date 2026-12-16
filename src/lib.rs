@@ -66,7 +66,20 @@ struct Pending {
 }
 
 impl Pending {
+    /// 只列会进补丁的文件；其余（测试代码、pom.xml、.gitignore、.DS_Store…）在提示里说一声
     fn new(source: String, repo: String, files: Vec<String>, note: Option<String>) -> Self {
+        let (files, skipped): (Vec<String>, Vec<String>) = files.into_iter().partition(|f| patch::exportable(f));
+        let mut notes: Vec<String> = note.into_iter().collect();
+        if !skipped.is_empty() {
+            let names: Vec<&str> = skipped.iter().take(5).map(|f| f.rsplit('/').next().unwrap_or(f)).collect();
+            let more = if skipped.len() > 5 { " 等" } else { "" };
+            notes.push(format!(
+                "另有 {} 个改动不会进补丁，已隐藏（测试代码、pom.xml、配置或系统文件）：{}{more}",
+                skipped.len(),
+                names.join("、")
+            ));
+        }
+        let note = (!notes.is_empty()).then(|| notes.join("\n"));
         let checked = vec![true; files.len()];
         Self { source, repo, files, checked, bases: Vec::new(), base: None, note }
     }

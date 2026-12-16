@@ -51,6 +51,8 @@ fn end_to_end() {
     let l = patch::list(&io, &repo, &format!("COMMITS:{} deadbeef1", hashes.join(" "))).unwrap();
     println!("files={:?} missing={:?}", l.files, l.missing);
     let wt = patch::list(&io, &repo, "WORKTREE").unwrap();
+    let shown: Vec<&String> = wt.files.iter().filter(|f| patch::exportable(f)).collect();
+    println!("worktree exportable={shown:?}");
     println!("worktree={:?} outside={}", wt.files, wt.outside);
     let names: Vec<&str> = l.files.iter().take(2).map(|f| f.rsplit('/').next().unwrap()).collect();
     let (m, miss) = patch::match_names(&io, &repo, &format!("{}\nNope.java", names.join("\n"))).unwrap();
@@ -74,7 +76,9 @@ fn java_dir_xml() {
     let Ok(root) = std::env::var("PE_ROOT") else { return };
     let io = Local { root };
     let repo = patch::locate_repo(&io).unwrap();
-    let p = patch::build(&io, &repo, &["svc-a/src/main/java/com/acme/UserMapper.xml".to_string()], "classes", false).unwrap();
+    let xml = "svc-a/src/main/java/com/acme/UserMapper.xml";
+    if io.read(&format!("{repo}/svc-a/target/classes/com/acme/UserMapper.xml")).unwrap().is_none() { return }
+    let p = patch::build(&io, &repo, &[xml.to_string()], "classes", false).unwrap();
     println!("xml: {} {:?} {:?}", p.name, p.log, p.warnings);
     assert_eq!(p.count, 1);
 }

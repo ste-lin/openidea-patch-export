@@ -292,6 +292,24 @@ pub fn expand(io: &dyn Io, selected: &[String]) -> R<(String, Vec<String>)> {
     Ok((repo.ok_or("没有选中文件")?, files))
 }
 
+/// 会进补丁的文件：main 下的 Java / 资源、webapp。测试代码、pom.xml、.gitignore、
+/// IDE 配置、.DS_Store 之类都不算
+pub fn exportable(f: &str) -> bool {
+    let name = f.rsplit('/').next().unwrap_or(f);
+    if matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || name.starts_with("._") {
+        return false;
+    }
+    if f.split('/').any(|seg| matches!(seg, ".git" | ".idea" | "target" | "node_modules")) {
+        return false;
+    }
+    let under = |marker: &str| f.split_once(marker).is_some_and(|(m, _)| m.is_empty() || m.ends_with('/'));
+    under("src/main/java/")
+        || under("src/main/resources/")
+        || under("src/main/webapp/")
+        || under("WebRoot/")
+        || under("WebContent/")
+}
+
 pub struct Patch {
     pub name: String,
     pub zip: Vec<u8>,
