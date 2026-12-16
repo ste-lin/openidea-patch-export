@@ -68,3 +68,13 @@ fn end_to_end() {
     std::fs::write(std::env::temp_dir().join(format!("pe-mixed-{}", p.name)), &p.zip).unwrap();
     println!("mixed: {} count={} warn={:?}", p.name, p.count, p.warnings);
 }
+
+#[test]
+fn java_dir_xml() {
+    let Ok(root) = std::env::var("PE_ROOT") else { return };
+    let io = Local { root };
+    let repo = patch::locate_repo(&io).unwrap();
+    let p = patch::build(&io, &repo, &["svc-a/src/main/java/com/acme/UserMapper.xml".to_string()], "classes", false).unwrap();
+    println!("xml: {} {:?} {:?}", p.name, p.log, p.warnings);
+    assert_eq!(p.count, 1);
+}

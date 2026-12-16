@@ -54,6 +54,7 @@
 | 改动的文件 | 进补丁的位置 |
 |---|---|
 | `src/main/java/**/X.java` | 本模块 `target/classes` 里的 `X.class`，以及它在 class 文件里登记的内部类、匿名类（`X$Inner.class`、`X$1.class`，逐层查找），放在所选结构前缀下 |
+| `src/main/java/**` 下的非 Java 文件（如 MyBatis Mapper XML） | 取 `target/classes` 里编译时复制过去的版本，放在所选结构前缀下 |
 | `src/main/resources/**` | 优先取 `target/classes` 里 Maven 处理过（占位符已替换）的版本，放在所选结构前缀下 |
 | `src/main/webapp/**`、`WebRoot/**`、`WebContent/**` | 相对 web 根目录放在补丁根下，例如 `WEB-INF/web.xml`、`index.jsp` |
 | 其它（`pom.xml`、测试代码、前端文件等） | 跳过 |

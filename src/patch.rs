@@ -346,6 +346,12 @@ pub fn build(io: &dyn Io, repo: &str, files: &[String], structure: &str, with_so
                     put(&mut entries, format!("src/{rel}"), src, "源码");
                 }
             }
+        } else if let Some((module, rel)) = f.split_once("src/main/java/").filter(|(m, _)| m.is_empty() || m.ends_with('/')) {
+            // java 目录下的非 Java 文件（MyBatis 的 Mapper XML 常这么放）：编译时被复制进 target/classes 才算数
+            match read_rel(&format!("{module}target/classes/{rel}"))? {
+                Some(data) => put(&mut entries, join(prefix, rel), data, "资源"),
+                None => warnings.push(format!("跳过 {f}（target/classes 里没有，检查 pom 是否把 java 目录下的资源打进包）")),
+            }
         } else if let Some((module, rel)) = f.split_once("src/main/resources/").filter(|(m, _)| m.is_empty() || m.ends_with('/')) {
             // 优先用 Maven 处理过（占位符替换后）的版本
             let built = read_rel(&format!("{module}target/classes/{rel}"))?;
