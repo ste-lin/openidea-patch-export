@@ -216,7 +216,11 @@ impl PatchExport {
         }
         let child = host::start(&cmd, Some(project))?;
         if let Some(text) = stdin {
+            // 末行也要有换行，否则 sh 的 read 会漏掉最后一个文件
             child.write(text)?;
+            if !text.ends_with('\n') {
+                child.write("\n")?;
+            }
         }
         child.close_stdin()?;
 

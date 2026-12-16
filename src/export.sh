@@ -59,7 +59,7 @@ locate_repo() {
   # 当前目录下 3 层内含 pom.xml 且有 src/main/java 的目录，取路径最短的
   find . -maxdepth 3 -name pom.xml -not -path '*/node_modules/*' 2>/dev/null \
     | sed 's|/[^/]*$||' | awk '{ print length($0) "\t" $0 }' | sort -n | cut -f2- > "$TMP/poms"
-  while IFS= read -r d; do
+  while IFS= read -r d || [ -n "$d" ]; do
     if find "$d" -maxdepth 4 -type d -path '*/src/main/java' 2>/dev/null | grep -q .; then
       (cd "$d" && pwd -P); return
     fi
@@ -154,7 +154,7 @@ case "$MODE" in
     echo "REPO=$REPO"
     cat > "$TMP/names"
     { $GIT ls-files; $GIT ls-files --others --exclude-standard; } | sort -u > "$TMP/tracked"
-    while IFS= read -r n; do
+    while IFS= read -r n || [ -n "$n" ]; do
       n=$(printf '%s' "$n" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
       [ -n "$n" ] || continue
       case "$n" in
@@ -169,7 +169,7 @@ case "$MODE" in
   expand)
     cat > "$TMP/sel"
     REPO=""
-    while IFS= read -r p; do
+    while IFS= read -r p || [ -n "$p" ]; do
       [ -n "$p" ] || continue
       r=$(outer_pom_dir "$p")
       if [ -z "$r" ]; then echo "所选文件不在 Maven 项目里：$p" >&2; exit 1; fi
@@ -180,14 +180,14 @@ case "$MODE" in
     done < "$TMP/sel"
     [ -n "$REPO" ] || { echo "没有选中文件" >&2; exit 1; }
     echo "REPO=$REPO"
-    while IFS= read -r p; do
+    while IFS= read -r p || [ -n "$p" ]; do
       [ -n "$p" ] || continue
       if [ -d "$p" ]; then
         find "$p" -type f -not -path '*/target/*' -not -path '*/.git/*' -not -name '.DS_Store'
       else
         printf '%s\n' "$p"
       fi
-    done < "$TMP/sel" | while IFS= read -r f; do
+    done < "$TMP/sel" | while IFS= read -r f || [ -n "$f" ]; do
       abs=$(cd "$(dirname "$f")" && pwd -P)/$(basename "$f")
       printf '%s\n' "${abs#"$REPO"/}"
     done | sort -u
@@ -234,7 +234,7 @@ case "$MODE" in
       echo x >> "$TMP/count"
     }
 
-    while IFS= read -r f; do
+    while IFS= read -r f || [ -n "$f" ]; do
       [ -n "$f" ] || continue
       case "$f" in
         src/main/java/*.java|*/src/main/java/*.java)
@@ -247,7 +247,7 @@ case "$MODE" in
           n=0
           if [ -d "$classes" ]; then
             find "$classes" -maxdepth 1 -type f \( -name "$cls.class" -o -name "$cls\$*.class" \) > "$TMP/cls"
-            while IFS= read -r cf; do
+            while IFS= read -r cf || [ -n "$cf" ]; do
               put "$cf" "${PREFIX:+$PREFIX/}${dir:+$dir/}$(basename "$cf")"
               n=$((n+1))
             done < "$TMP/cls"
