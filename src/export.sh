@@ -125,7 +125,14 @@ case "$MODE" in
     ;;
   list)
     enter_repo
-    changed_files "${2:-WORKTREE}"
+    echo "REPO=$REPO"
+    changed_files "${2:-WORKTREE}" > "$TMP/list"
+    cat "$TMP/list"
+    if ! grep -q . "$TMP/list"; then
+      # 后端目录下没有改动时，数一下整个 git 仓库里的改动，方便提示用户
+      ( cd "$(git rev-parse --show-toplevel)" && changed_files "${2:-WORKTREE}" ) > "$TMP/all" 2>/dev/null || :
+      echo "OUTSIDE=$(grep -c . "$TMP/all" || true)"
+    fi
     ;;
   expand)
     cat > "$TMP/sel"

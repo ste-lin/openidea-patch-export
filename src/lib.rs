@@ -33,6 +33,27 @@ enum Base {
 #[derive(Default)]
 struct PatchExport;
 
+/// 提示用户并结束本次命令。命令的返回文字 IDE 不会显示，所以要用通知。
+fn tell(message: &str) -> Result<Option<String>, Error> {
+    host::notify(NotificationLevel::Warning, "PatchExport", message);
+    Ok(None)
+}
+
+/// 把基准标识翻成人话，用在提示里
+fn describe_base(base: &str) -> String {
+    let short = |r: &str| {
+        r.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/").to_string()
+    };
+    match base.split_once(':') {
+        Some(("COMMIT", "HEAD")) => "最近一次提交".into(),
+        Some(("COMMIT", r)) if r.starts_with("refs/") => format!("分支 {} 的最新一次提交", short(r)),
+        Some(("COMMIT", r)) => format!("提交 {}", &r[..r.len().min(10)]),
+        Some(("RANGE", r)) => format!("HEAD 相对分支 {} 的改动", short(r)),
+        Some(("AUTO", r)) => r.to_string(),
+        _ => "未提交的改动".into(),
+    }
+}
+
 /// 记住的选项放在插件自己的存储里；读写失败不影响导出
 fn remembered(key: &str) -> Option<String> {
     host::storage::get(key).ok().flatten()
@@ -147,7 +168,7 @@ impl PatchExport {
         let (selected, repo) = match base {
             Base::Selection(paths) => {
                 if paths.is_empty() {
-                    return Ok(Some("没有选中文件".into()));
+                    return tell("没有选中文件");
                 }
                 let out =
                     self.run_script(&project, &["expand"], Some(&paths.join("\n")), None, None)?;
@@ -160,7 +181,7 @@ impl PatchExport {
                 let files: Vec<String> =
                     lines.filter(|l| !l.is_empty()).map(str::to_string).collect();
                 if files.is_empty() {
-                    return Ok(Some("所选目录里没有文件".into()));
+                    return tell("所选目录里没有文件");
                 }
                 (files, Some(repo))
             }
@@ -173,16 +194,33 @@ impl PatchExport {
                     },
                 };
                 let list = self.run_script(&project, &["list", &base], None, None, None)?;
-                let files: Vec<PickItem> =
-                    list.lines().filter(|f| !f.is_empty()).map(|f| PickItem::new(f, f)).collect();
+                let mut repo_dir = String::new();
+                let mut outside = 0usize;
+                let mut files: Vec<PickItem> = Vec::new();
+                for line in list.lines().filter(|l| !l.is_empty()) {
+                    if let Some(r) = line.strip_prefix("REPO=") {
+                        repo_dir = r.to_string();
+                    } else if let Some(n) = line.strip_prefix("OUTSIDE=") {
+                        outside = n.trim().parse().unwrap_or(0);
+                    } else {
+                        files.push(PickItem::new(line, line));
+                    }
+                }
                 if files.is_empty() {
-                    return Ok(Some("这个基准下没有改动文件".into()));
+                    let what = describe_base(&base);
+                    return tell(&if outside > 0 {
+                        format!(
+                            "{what}没有改到后端 Maven 项目 {repo_dir} 里的文件（有 {outside} 个改动在它外面，比如前端），没有可导出的内容。"
+                        )
+                    } else {
+                        format!("{what}在后端 Maven 项目 {repo_dir} 里没有改动文件（已删除的文件不算）。")
+                    });
                 }
                 let Some(selected) = host::pick_many("勾选要导出的文件", &files)? else {
                     return Ok(None);
                 };
                 if selected.is_empty() {
-                    return Ok(Some("没有勾选任何文件".into()));
+                    return tell("没有勾选任何文件");
                 }
                 (selected, None)
             }
