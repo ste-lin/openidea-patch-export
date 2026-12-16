@@ -122,7 +122,9 @@ dialog's "read clipboard" button.
 ## 平台支持
 
 - **macOS**：开箱即用，压缩排除 `.DS_Store` / `__MACOSX`，通知按钮在 Finder 中定位 zip。
-- **Windows**：需要 Git for Windows（提供 `sh`，并确保在 PATH 中；或在
-  Settings › Plugins 里为 `process:sh` 指定 Git Bash 的 sh.exe 路径）。
+- **Windows**：需要 Git for Windows（自带 `sh.exe`）。如果授权 `process:sh` 时还没装，会报
+  “`sh` was not found on PATH”：装好 Git 后，到 Settings › Plugins › PatchExport 为 `process:sh`
+  选择 `C:\Program Files\Git\bin\sh.exe`；或者把 `C:\Program Files\Git\bin` 加进 PATH，
+  再取消并重新勾选 `process:sh`。`git`、`mvn`（或项目里的 `mvnw`）也要能找到。
   压缩自动改用 PowerShell `Compress-Archive`，通知按钮在资源管理器中定位 zip。
 - **Linux**：通知按钮用 xdg-open 打开所在目录。

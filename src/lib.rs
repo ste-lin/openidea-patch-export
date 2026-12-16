@@ -542,7 +542,17 @@ fn error_text(e: Error) -> String {
             "权限不足（{what}）。请到 Settings › Plugins › PatchExport 点 Review Permissions 授权，\
              并确认当前项目已信任（不在 Restricted Mode）。"
         ),
-        other => other.to_string(),
+        other => {
+            let text = other.to_string();
+            if text.contains("process:sh") && text.contains("not found on PATH") {
+                "找不到 sh（Windows 默认没有）。请安装 Git for Windows，然后在 Settings › Plugins › PatchExport \
+                 里为 process:sh 选择 C:\\Program Files\\Git\\bin\\sh.exe；\
+                 或者把 C:\\Program Files\\Git\\bin 加进 PATH 后，取消再重新勾选 process:sh。"
+                    .to_string()
+            } else {
+                text
+            }
+        }
     }
 }
 

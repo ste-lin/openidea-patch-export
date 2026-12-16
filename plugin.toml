@@ -1,9 +1,9 @@
 id = "lin.patch-export"
 name = "PatchExport 增量补丁导出"
-version = "0.7.1"
+version = "0.7.2"
 description = "增量补丁导出（incremental patch export），类似 IDEA 的 MyPatcher：在一个对话框里选好来源（未提交改动、某个提交、多个提交号、项目树选中的文件），勾选文件、选目录结构和输出目录，把 Maven 项目改动的 .class（含内部类）、资源和 webapp 文件打包成 classes.zip 等增量部署补丁。支持 Git Log 复制提交号后 ⌘⌥⇧X 直接导出、主工具栏按钮、分支右键、项目树右键。"
 homepage = "https://github.com/ste-lin/openidea-patch-export"
-change-notes = "0.7.1：导出改为居中对话框，一页选完且有默认值；支持多个提交号；zip 按结构命名（classes.zip 里直接是 com/）；修复多选时漏掉最后一个文件；新增主工具栏按钮。"
+change-notes = "0.7.2：Windows 找不到 sh 时给出中文处理步骤。0.7.1：导出改为居中对话框，一页选完且有默认值；支持多个提交号；zip 按结构命名（classes.zip 里直接是 com/）；修复多选时漏掉最后一个文件；新增主工具栏按钮。"
 icon = "icons/export.svg"
 license = "MIT"
 categories = ["tools", "vcs"]
