@@ -324,7 +324,7 @@ impl Plugin for PatchExport {
                 .map(|b| b.full_ref)
                 .ok_or_else(|| Error::Failed("没有拿到所选分支".into()))
         };
-        match id {
+        let result = match id {
             "export" => self.export(ctx, Base::Ask),
             // Git 分支右键：导出当前 HEAD 相对该分支的改动
             "export-from-branch" => self.export(ctx, Base::Given(format!("RANGE:{}", branch_ref()?))),
@@ -342,6 +342,24 @@ impl Plugin for PatchExport {
                 Ok(None)
             }
             _ => Err(Error::NotFound(format!("command {id}"))),
+        };
+        // IDE 对「权限不足」类错误不弹通知（它以为会有授权弹窗），
+        // 换成普通错误，让用户看得到原因
+        // 所以失败原因一律由插件自己弹通知，不依赖 IDE
+        match result {
+            Ok(v) => Ok(v),
+            Err(Error::Cancelled) => Ok(None),
+            Err(e) => {
+                let message = match e {
+                    Error::Denied(what) => format!(
+                        "权限不足（{what}）。请到 Settings › Plugins › PatchExport 点 Review Permissions 授权，\
+                         并确认当前项目已信任（不在 Restricted Mode）。"
+                    ),
+                    other => other.to_string(),
+                };
+                host::notify(NotificationLevel::Error, "PatchExport 导出失败", &message);
+                Ok(None)
+            }
         }
     }
 }
