@@ -45,9 +45,9 @@ const VIEW: &str = "export";
 
 /// 目录结构：值、说明
 const STRUCTURES: [(&str, &str); 3] = [
-    ("classes", "classes.zip，包里直接是 com/…"),
-    ("webinf", "WEB-INF.zip，包里是 classes/com/…"),
-    ("package", "patch.zip，包里直接是 com/…，Web 资源放根目录"),
+    ("classes", "classes.zip，解压后是 classes/com/…"),
+    ("webinf", "WEB-INF.zip，解压后是 WEB-INF/classes/com/…"),
+    ("package", "patch.zip，解压后直接是 com/…，Web 资源放根目录"),
 ];
 
 /// 对话框里等待导出的一批文件

@@ -397,15 +397,15 @@ pub fn build(io: &dyn Io, repo: &str, files: &[String], structure: &str, with_so
         });
     }
 
-    // 文件都在结构的顶层目录（classes / WEB-INF）里时，包名就是它，包里直接是它的内容；
-    // 纯包路径，或者带了 Web 资源 / 源码时，整个补丁打成 patch.zip
+    // 包名取结构的顶层目录（classes.zip / WEB-INF.zip），解压后先是这一层再是 com/；
+    // 纯包路径，或者带了 Web 资源 / 源码时，叫 patch.zip
     let top = prefix.split('/').next().unwrap_or("");
     let all_under_top = !top.is_empty() && entries.iter().all(|(p, _)| p.starts_with(&format!("{top}/")));
-    let (name, strip) = if all_under_top { (top.to_string(), format!("{top}/")) } else { ("patch".to_string(), String::new()) };
+    let name = if all_under_top { top.to_string() } else { "patch".to_string() };
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut zip = ZipWriter::new();
     for (p, data) in &entries {
-        zip.add(p.strip_prefix(&strip).unwrap_or(p), data);
+        zip.add(p, data);
     }
     Ok(Patch { name: format!("{name}.zip"), zip: zip.finish(), count: entries.len(), log, warnings })
 }

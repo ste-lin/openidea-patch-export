@@ -36,12 +36,12 @@
 
 ## 导出结果
 
-不带 git 名称或时间戳，包名就是结构的顶层目录名，包里不再套这一层：
+不带 git 名称或时间戳，包名就是结构的顶层目录名，解压后先是这一层：
 
 | 目录结构 | zip | 包里 |
 |---|---|---|
-| classes | `classes.zip` | `com/…` |
-| WEB-INF | `WEB-INF.zip` | `classes/com/…` |
+| classes | `classes.zip` | `classes/com/…` |
+| WEB-INF | `WEB-INF.zip` | `WEB-INF/classes/com/…` |
 | 纯包路径 | `patch.zip` | `com/…` |
 
 - 如果还带了 webapp 文件或 `.java` 源码，它们放不进 classes 里，这时整个补丁打成 `patch.zip`，
