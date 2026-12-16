@@ -295,6 +295,7 @@ case "$MODE" in
 
     if [ "$DO_ZIP" = "yes" ]; then
       DEST="$OUTDIR/$NAME.zip"
+      OVER=""; [ -e "$DEST" ] && OVER="，已覆盖同名旧包"
       rm -f "$DEST"   # 同名包直接覆盖
       if command -v zip >/dev/null 2>&1; then
         # COPYFILE_DISABLE 防止 zip 写入 __MACOSX 资源叉；-x 再兜底排除
@@ -305,7 +306,7 @@ case "$MODE" in
         WIN_DEST=$(cygpath -w "$DEST" 2>/dev/null || echo "$DEST")
         powershell.exe -NoProfile -Command "Compress-Archive -Force -Path '$WIN_ROOT\\*' -DestinationPath '$WIN_DEST'" >/dev/null
       fi
-      echo "完成：$DEST（$count 个文件，已覆盖同名旧包）"
+      echo "完成：$DEST（$count 个文件$OVER）"
       echo "RESULT_PATH=$DEST"
     else
       # 不压缩时输出同名目录；已有同名目录就加序号，不动你原来的文件
