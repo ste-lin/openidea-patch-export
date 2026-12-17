@@ -26,7 +26,7 @@ pub fn prefix_of(structure: &str) -> R<&'static str> {
         "classes" => Ok("classes"),
         "webinf" => Ok("WEB-INF/classes"),
         "package" => Ok(""),
-        other => Err(format!("未知的目录结构 {other}")),
+        other => Err(tr!("Unknown folder layout {other}", "未知的目录结构 {other}")),
     }
 }
 
@@ -99,10 +99,10 @@ pub fn locate_repo(io: &dyn Io) -> R<String> {
                 break;
             }
         }
-        found.ok_or("没找到 Maven 后端仓库（pom.xml），请确认打开的是前后端父文件夹或后端目录")?
+        found.ok_or_else(|| tr!("No Maven project (pom.xml) found. Open the backend folder, or the parent folder that holds frontend and backend.", "没找到 Maven 后端仓库（pom.xml），请确认打开的是前后端父文件夹或后端目录"))?
     };
     git(io, &repo, &["rev-parse", "--is-inside-work-tree"])
-        .map_err(|_| format!("{} 不在 git 仓库里", abs(io, &repo)))?;
+        .map_err(|_| tr!("{} is not in a Git repository", "{} 不在 git 仓库里", abs(io, &repo)))?;
     Ok(repo)
 }
 
@@ -124,7 +124,7 @@ fn resolve(io: &dyn Io, repo: &str, base: &str) -> R<String> {
     let Some(text) = base.strip_prefix("AUTO:") else { return Ok(base.to_string()) };
     let t = text.trim();
     if t.is_empty() {
-        return Err("基准为空".into());
+        return Err(tr!("No commit or branch given", "基准为空"));
     }
     for r in [format!("refs/heads/{t}"), format!("refs/remotes/{t}"), t.to_string()] {
         if r.starts_with("refs/") && !r.starts_with("refs/tags/")
@@ -136,7 +136,7 @@ fn resolve(io: &dyn Io, repo: &str, base: &str) -> R<String> {
     if rev_ok(io, repo, t) {
         return Ok(format!("COMMIT:{t}"));
     }
-    Err(format!("找不到提交或分支：{t}"))
+    Err(tr!("No such commit or branch: {t}", "找不到提交或分支：{t}"))
 }
 
 /// 一个基准下的改动文件（相对仓库，已删除的不算）。`relative = false` 时列整个 git 仓库的改动。
@@ -166,7 +166,7 @@ fn diff_names(io: &dyn Io, repo: &str, base: &str, relative: bool) -> R<Vec<Stri
             let r = &b["RANGE:".len()..];
             out.extend(lines(&git(io, repo, &["diff", "--name-only", rel, "--diff-filter=d", &format!("{r}...HEAD")])?).map(String::from));
         }
-        other => return Err(format!("未知的基准 {other}")),
+        other => return Err(tr!("Unknown source {other}", "未知的基准 {other}")),
     }
     out.sort();
     out.dedup();
@@ -266,10 +266,10 @@ pub fn expand(io: &dyn Io, selected: &[String]) -> R<(String, Vec<String>)> {
             }
             d = parent(&d).to_string();
         }
-        let r = found.ok_or_else(|| format!("所选文件不在 Maven 项目里：{sel}"))?;
+        let r = found.ok_or_else(|| tr!("Not in a Maven project: {sel}", "所选文件不在 Maven 项目里：{sel}"))?;
         match &repo {
             None => repo = Some(r.clone()),
-            Some(prev) if *prev != r => return Err("所选文件分属不同的 Maven 项目，请分开导出".into()),
+            Some(prev) if *prev != r => return Err(tr!("The selected files belong to different Maven projects; export them separately.", "所选文件分属不同的 Maven 项目，请分开导出")),
             _ => {}
         }
         let strip = |p: &str| -> String {
@@ -289,7 +289,7 @@ pub fn expand(io: &dyn Io, selected: &[String]) -> R<(String, Vec<String>)> {
     }
     files.sort();
     files.dedup();
-    Ok((repo.ok_or("没有选中文件")?, files))
+    Ok((repo.ok_or_else(|| tr!("No files selected", "没有选中文件"))?, files))
 }
 
 /// 会进补丁的文件：main 下的 Java / 资源、webapp。测试代码、pom.xml、.gitignore、
@@ -327,7 +327,7 @@ pub fn build(io: &dyn Io, repo: &str, files: &[String], structure: &str, with_so
     let mut log = Vec::new();
     let mut warnings = Vec::new();
     let mut put = |entries: &mut Vec<(String, Vec<u8>)>, path: String, data: Vec<u8>, note: &str| {
-        log.push(if note.is_empty() { format!("+ {path}") } else { format!("+ {path}（{note}）") });
+        log.push(if note.is_empty() { format!("+ {path}") } else { tr!("+ {path} ({note})", "+ {path}（{note}）") });
         entries.retain(|(p, _)| *p != path);
         entries.push((path, data));
     };
@@ -336,7 +336,7 @@ pub fn build(io: &dyn Io, repo: &str, files: &[String], structure: &str, with_so
     for f in files {
         if let Some((module, rel)) = f.split_once("src/main/java/").filter(|(m, r)| (m.is_empty() || m.ends_with('/')) && r.ends_with(".java")) {
             if read_rel(f)?.is_none() {
-                warnings.push(format!("跳过 {f}（文件不存在）"));
+                warnings.push(tr!("Skipped {f} (file not found)", "跳过 {f}（文件不存在）"));
                 continue;
             }
             let dir = parent(rel);
@@ -357,43 +357,43 @@ pub fn build(io: &dyn Io, repo: &str, files: &[String], structure: &str, with_so
                 found += 1;
             }
             if found == 0 {
-                warnings.push(format!("没找到 {f} 的 class（{classes}/{}.class），请先在 IDE 里编译", join(dir, cls)));
+                warnings.push(tr!("No class for {f} ({classes}/{}.class); compile in the IDE first", "没找到 {f} 的 class（{classes}/{}.class），请先在 IDE 里编译", join(dir, cls)));
             }
             if with_source {
                 if let Some(src) = read_rel(f)? {
-                    put(&mut entries, format!("src/{rel}"), src, "源码");
+                    put(&mut entries, format!("src/{rel}"), src, &tr!("source", "源码"));
                 }
             }
         } else if let Some((module, rel)) = f.split_once("src/main/java/").filter(|(m, _)| m.is_empty() || m.ends_with('/')) {
             // java 目录下的非 Java 文件（MyBatis 的 Mapper XML 常这么放）：编译时被复制进 target/classes 才算数
             match read_rel(&format!("{module}target/classes/{rel}"))? {
-                Some(data) => put(&mut entries, join(prefix, rel), data, "资源"),
-                None => warnings.push(format!("跳过 {f}（target/classes 里没有，检查 pom 是否把 java 目录下的资源打进包）")),
+                Some(data) => put(&mut entries, join(prefix, rel), data, &tr!("resource", "资源")),
+                None => warnings.push(tr!("Skipped {f} (not in target/classes; check that the pom copies resources from the java folder)", "跳过 {f}（target/classes 里没有，检查 pom 是否把 java 目录下的资源打进包）")),
             }
         } else if let Some((module, rel)) = f.split_once("src/main/resources/").filter(|(m, _)| m.is_empty() || m.ends_with('/')) {
             // 优先用 Maven 处理过（占位符替换后）的版本
             let built = read_rel(&format!("{module}target/classes/{rel}"))?;
             match built.or(read_rel(f)?) {
-                Some(data) => put(&mut entries, join(prefix, rel), data, "资源"),
-                None => warnings.push(format!("跳过 {f}（文件不存在）")),
+                Some(data) => put(&mut entries, join(prefix, rel), data, &tr!("resource", "资源")),
+                None => warnings.push(tr!("Skipped {f} (file not found)", "跳过 {f}（文件不存在）")),
             }
         } else if let Some(rel) = ["src/main/webapp/", "WebRoot/", "WebContent/"].iter().find_map(|w| {
             f.split_once(w).filter(|(m, _)| m.is_empty() || m.ends_with('/')).map(|(_, r)| r.to_string())
         }) {
             match read_rel(f)? {
-                Some(data) => put(&mut entries, rel, data, "Web 资源"),
-                None => warnings.push(format!("跳过 {f}（文件不存在）")),
+                Some(data) => put(&mut entries, rel, data, &tr!("web resource", "Web 资源")),
+                None => warnings.push(tr!("Skipped {f} (file not found)", "跳过 {f}（文件不存在）")),
             }
         } else {
-            warnings.push(format!("跳过 {f}"));
+            warnings.push(tr!("Skipped {f}", "跳过 {f}"));
         }
     }
     entries.retain(|(p, _)| !p.ends_with(".DS_Store") && !p.rsplit('/').next().unwrap_or("").starts_with("._"));
     if entries.is_empty() {
         return Err(if warnings.is_empty() {
-            "没收集到任何文件".into()
+            tr!("Nothing was collected", "没收集到任何文件")
         } else {
-            format!("没收集到任何文件：\n{}", warnings.join("\n"))
+            tr!("Nothing was collected:\n{}", "没收集到任何文件：\n{}", warnings.join("\n"))
         });
     }
 

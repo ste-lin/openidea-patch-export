@@ -9,6 +9,53 @@
   let checked = [];
   let busy = false;
 
+  // 界面语言跟随 OpenIDEA：插件在 state 里带 lang（zh / en）；英文是原文，ZH 是译文
+  const ZH = {
+    "Source": "来源",
+    "Commits": "提交号",
+    "Paste one or more hashes, separated by spaces or commas; press Enter to list files": "可粘贴多个，空格或逗号分隔，回车列出文件",
+    "List files": "列出文件",
+    "Read clipboard": "读剪贴板",
+    "Read commit hashes or file names from the clipboard": "读取剪贴板里的提交号或文件名",
+    "Files": "文件",
+    "Filter": "筛选",
+    "Folder layout": "目录结构",
+    "Options": "选项",
+    "Include .java sources (under src/)": "附带 .java 源码（放在 src/ 下）",
+    "Compile in the IDE before exporting; classes are read from target/classes": "导出前请先在 IDE 里编译，插件读取 target/classes",
+    "Cancel": "取消",
+    "Export…": "导出…",
+    "Exporting…": "导出中…",
+    "No files match the filter": "没有匹配筛选的文件",
+    "No files to export": "没有可导出的文件",
+    "{x} of {n} files selected": "已选 {x} / {n} 个文件",
+    "By commit hash": "按提交号",
+    "Zipped {count} files; choose where to save…": "已打包 {count} 个文件，选择保存位置…",
+    "Save failed: ": "保存失败：",
+    "Save cancelled; click Export… to try again": "已取消保存，可以重新点「导出…」",
+    "Reading changes…": "读取改动…",
+    "Reading the changes of these commits…": "读取这些提交的改动…",
+    "Reading the clipboard…": "读取剪贴板…",
+    "Collecting classes and zipping…": "收集 class 并打包…",
+  };
+  let lang = /^zh/i.test(navigator.language || "") ? "zh" : "en";
+  function T(en, args) {
+    let text = lang === "zh" && Object.hasOwn(ZH, en) ? ZH[en] : en;
+    if (args) for (const [k, v] of Object.entries(args)) text = text.split("{" + k + "}").join(String(v));
+    return text;
+  }
+  // 静态文字：HTML 里写英文原文，data-t 标记要翻译的元素
+  const original = new Map();
+  function translatePage() {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    const remember = (el, key, value) => { if (!original.has(el)) original.set(el, {}); const o = original.get(el); if (!(key in o)) o[key] = value; return o[key]; };
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = T(remember(el, "text", el.textContent));
+    for (const el of document.querySelectorAll("[placeholder]")) el.placeholder = T(remember(el, "ph", el.placeholder));
+    for (const el of document.querySelectorAll("[title]")) el.title = T(remember(el, "title", el.title));
+    if (!busy) $("export").textContent = T("Export…");
+  }
+
+
   function applyTheme(theme) {
     if (!theme || !theme.vars) return;
     for (const [k, v] of Object.entries(theme.vars)) document.documentElement.style.setProperty(k, v);
@@ -19,7 +66,7 @@
     busy = on;
     document.body.classList.toggle("busy", on);
     $("export").disabled = on || !checked.some(Boolean);
-    $("export").textContent = on ? "导出中…" : "导出…";
+    $("export").textContent = on ? T("Exporting…") : T("Export…");
     if (text) $("status").textContent = text;
   }
 
@@ -68,7 +115,7 @@
     if (!list.children.length) {
       const li = document.createElement("li");
       li.className = "empty";
-      li.textContent = state.files.length ? "没有匹配筛选的文件" : "没有可导出的文件";
+      li.textContent = state.files.length ? T("No files match the filter") : T("No files to export");
       list.appendChild(li);
     }
     updateCounts();
@@ -77,15 +124,17 @@
   function updateCounts() {
     const n = state.files.length;
     const x = checked.filter(Boolean).length;
-    $("count").textContent = n ? `已选 ${x} / ${n} 个文件` : "文件";
+    $("count").textContent = n ? T("{x} of {n} files selected", { x, n }) : T("Files");
     $("all").checked = n > 0 && x === n;
     $("all").indeterminate = x > 0 && x < n;
     $("export").disabled = busy || x === 0;
-    $("status").textContent = `已选 ${x} / ${n} 个文件`;
+    $("status").textContent = T("{x} of {n} files selected", { x, n });
   }
 
   function render(s) {
     state = s;
+    if (s.lang === "zh" || s.lang === "en") lang = s.lang;
+    translatePage();
     checked = (s.checked || s.files.map(() => true)).slice();
 
     const base = $("base");
@@ -97,7 +146,7 @@
       if (!s.base) {
         const o = document.createElement("option");
         o.value = "";
-        o.textContent = s.source || "按提交号";
+        o.textContent = s.source || T("By commit hash");
         base.appendChild(o);
       }
       for (const b of s.bases) {
@@ -127,20 +176,20 @@
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     if (msg.warnings) showNote(msg.warnings, false);
-    setBusy(true, `已打包 ${msg.count} 个文件，选择保存位置…`);
+    setBusy(true, T("Zipped {count} files; choose where to save…", { count: msg.count }));
     let path = null;
     try {
       path = await openidea.saveFile({ name: msg.name, data: bytes });
     } catch (e) {
       setBusy(false);
-      showNote("保存失败：" + (e && e.message ? e.message : e), true);
+      showNote(T("Save failed: ") + (e && e.message ? e.message : e), true);
       updateCounts();
       return;
     }
     if (!path) {
       setBusy(false);
       updateCounts();
-      $("status").textContent = "已取消保存，可以重新点「导出…」";
+      $("status").textContent = T("Save cancelled; click Export… to try again");
       return;
     }
     send("saved", path);
@@ -161,18 +210,18 @@
 
   $("base").addEventListener("change", () => {
     if (!$("base").value) return;
-    setBusy(true, "读取改动…");
+    setBusy(true, T("Reading changes…"));
     send("base", $("base").value);
   });
   const listHashes = () => {
     const v = $("hashes").value.trim();
     if (!v) return;
-    setBusy(true, "读取这些提交的改动…");
+    setBusy(true, T("Reading the changes of these commits…"));
     send("hashes", v);
   };
   $("list-hashes").addEventListener("click", listHashes);
   $("hashes").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); listHashes(); } });
-  $("clipboard").addEventListener("click", () => { setBusy(true, "读取剪贴板…"); send("clipboard"); });
+  $("clipboard").addEventListener("click", () => { setBusy(true, T("Reading the clipboard…")); send("clipboard"); });
   $("filter").addEventListener("input", renderList);
   $("all").addEventListener("change", () => {
     const on = $("all").checked;
@@ -185,9 +234,10 @@
     const picked = checked.map((c, i) => (c ? i : -1)).filter((i) => i >= 0);
     if (!picked.length || busy) return;
     showNote(state.note, false);
-    setBusy(true, "收集 class 并打包…");
+    setBusy(true, T("Collecting classes and zipping…"));
     send("export", $("structure").value, $("source-code").checked ? "yes" : "no", picked.join(","));
   });
 
+  translatePage();
   send("ready");
 })();

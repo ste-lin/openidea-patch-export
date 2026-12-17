@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>PatchExport</title>
@@ -8,7 +8,7 @@
 <body>
 <main>
   <section class="row">
-    <label class="key" for="base">来源</label>
+    <label class="key" for="base" data-t>Source</label>
     <div class="grow">
       <select id="base"></select>
       <span id="source" class="muted"></span>
@@ -16,11 +16,11 @@
   </section>
 
   <section class="row">
-    <label class="key" for="hashes">提交号</label>
+    <label class="key" for="hashes" data-t>Commits</label>
     <div class="grow inline">
-      <input id="hashes" type="text" placeholder="可粘贴多个，空格或逗号分隔，回车列出文件" spellcheck="false">
-      <button id="list-hashes" type="button">列出文件</button>
-      <button id="clipboard" type="button" title="读取剪贴板里的提交号或文件名">读剪贴板</button>
+      <input id="hashes" type="text" placeholder="Paste one or more hashes, separated by spaces or commas; press Enter to list files" spellcheck="false">
+      <button id="list-hashes" type="button" data-t>List files</button>
+      <button id="clipboard" type="button" title="Read commit hashes or file names from the clipboard" data-t>Read clipboard</button>
     </div>
   </section>
 
@@ -28,22 +28,22 @@
 
   <section class="files">
     <div class="files-head">
-      <label class="check"><input id="all" type="checkbox"> <span id="count">文件</span></label>
-      <input id="filter" type="search" placeholder="筛选" spellcheck="false">
+      <label class="check"><input id="all" type="checkbox"> <span id="count">Files</span></label>
+      <input id="filter" type="search" placeholder="Filter" spellcheck="false">
     </div>
     <ul id="list"></ul>
   </section>
 
   <section class="row">
-    <label class="key" for="structure">目录结构</label>
+    <label class="key" for="structure" data-t>Folder layout</label>
     <div class="grow"><select id="structure"></select></div>
   </section>
 
   <section class="row">
-    <span class="key">选项</span>
+    <span class="key" data-t>Options</span>
     <div class="grow inline">
-      <label class="check"><input id="source-code" type="checkbox"> 附带 .java 源码（放在 src/ 下）</label>
-      <span class="muted">导出前请先在 IDE 里编译，插件读取 target/classes</span>
+      <label class="check"><input id="source-code" type="checkbox"> <span data-t>Include .java sources (under src/)</span></label>
+      <span class="muted" data-t>Compile in the IDE before exporting; classes are read from target/classes</span>
     </div>
   </section>
 
@@ -52,8 +52,8 @@
 <footer>
   <span id="status" class="muted"></span>
   <span class="spacer"></span>
-  <button id="cancel" type="button">取消</button>
-  <button id="export" type="button" class="primary">导出…</button>
+  <button id="cancel" type="button" data-t>Cancel</button>
+  <button id="export" type="button" class="primary">Export…</button>
 </footer>
 <script src="export.js"></script>
 </body>

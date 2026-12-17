@@ -19,6 +19,8 @@
 //! OpenIDEA 不显示命令返回的文字，也不显示「权限拒绝」类错误，
 //! 所以结果和失败原因一律由插件自己弹通知或显示在对话框里。
 
+#[macro_use]
+pub mod i18n;
 mod classfile;
 pub mod patch;
 mod zip;
@@ -43,12 +45,17 @@ enum Base {
 
 const VIEW: &str = "export";
 
-/// 目录结构：值、说明
-const STRUCTURES: [(&str, &str); 3] = [
-    ("classes", "classes.zip，解压后是 classes/com/…"),
-    ("webinf", "WEB-INF.zip，解压后是 WEB-INF/classes/com/…"),
-    ("package", "patch.zip，解压后直接是 com/…，Web 资源放根目录"),
-];
+/// 目录结构的值
+const STRUCTURES: [&str; 3] = ["classes", "webinf", "package"];
+
+/// 目录结构的说明
+fn structure_label(key: &str) -> String {
+    match key {
+        "classes" => tr!("classes.zip, unzips to classes/com/…", "classes.zip，解压后是 classes/com/…"),
+        "webinf" => tr!("WEB-INF.zip, unzips to WEB-INF/classes/com/…", "WEB-INF.zip，解压后是 WEB-INF/classes/com/…"),
+        _ => tr!("patch.zip, unzips straight to com/…; web files at the root", "patch.zip，解压后直接是 com/…，Web 资源放根目录"),
+    }
+}
 
 /// 对话框里等待导出的一批文件
 struct Pending {
@@ -72,11 +79,12 @@ impl Pending {
         let mut notes: Vec<String> = note.into_iter().collect();
         if !skipped.is_empty() {
             let names: Vec<&str> = skipped.iter().take(5).map(|f| f.rsplit('/').next().unwrap_or(f)).collect();
-            let more = if skipped.len() > 5 { " 等" } else { "" };
-            notes.push(format!(
+            let more = if skipped.len() > 5 { tr!(" and more", " 等") } else { String::new() };
+            notes.push(tr!(
+                "{} more changed files are not part of a patch and are hidden (test code, pom.xml, settings or system files): {}{more}",
                 "另有 {} 个改动不会进补丁，已隐藏（测试代码、pom.xml、配置或系统文件）：{}{more}",
                 skipped.len(),
-                names.join("、")
+                i18n::join(&names)
             ));
         }
         let note = (!notes.is_empty()).then(|| notes.join("\n"));
@@ -95,7 +103,7 @@ impl Settings {
     fn load() -> Self {
         Self {
             structure: remembered("last.structure")
-                .filter(|s| STRUCTURES.iter().any(|(k, _)| k == s))
+                .filter(|s| STRUCTURES.contains(&s.as_str()))
                 .unwrap_or_else(|| "classes".into()),
             source: remembered("last.source").is_some_and(|v| v == "yes"),
         }
@@ -152,7 +160,7 @@ impl Io for HostIo<'_> {
                 let _ = child.kill();
                 return Err(CANCELLED.into());
             }
-            self.task.report(0, None, Some("读取 Git 改动…"));
+            self.task.report(0, None, Some(&tr!("Reading Git changes…", "读取 Git 改动…")));
         };
         if status == 0 { Ok(stdout) } else { Err(format!("git {}：{}", args.last().unwrap_or(&""), stderr.trim())) }
     }
@@ -208,13 +216,13 @@ fn tell(message: &str) {
 fn describe_base(base: &str) -> String {
     let short = |r: &str| r.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/").to_string();
     match base.split_once(':') {
-        Some(("COMMIT", "HEAD")) => "最近一次提交".into(),
-        Some(("COMMIT", r)) if r.starts_with("refs/") => format!("分支 {} 的最新一次提交", short(r)),
-        Some(("COMMIT", r)) => format!("提交 {}", r.chars().take(10).collect::<String>()),
-        Some(("COMMITS", list)) => format!("提交 {list}"),
-        Some(("RANGE", r)) => format!("HEAD 相对分支 {} 的改动", short(r)),
+        Some(("COMMIT", "HEAD")) => tr!("Latest commit", "最近一次提交"),
+        Some(("COMMIT", r)) if r.starts_with("refs/") => tr!("Latest commit of branch {}", "分支 {} 的最新一次提交", short(r)),
+        Some(("COMMIT", r)) => tr!("Commit {}", "提交 {}", r.chars().take(10).collect::<String>()),
+        Some(("COMMITS", list)) => tr!("Commits {list}", "提交 {list}"),
+        Some(("RANGE", r)) => tr!("Changes of HEAD relative to branch {}", "HEAD 相对分支 {} 的改动", short(r)),
         Some(("AUTO", r)) => r.to_string(),
-        _ => "未提交的改动".into(),
+        _ => tr!("Uncommitted changes", "未提交的改动"),
     }
 }
 
@@ -228,7 +236,7 @@ fn remember(key: &str, value: &str) {
 }
 
 fn project_of(ctx: &Invocation) -> Result<Project, Error> {
-    ctx.project().ok_or_else(|| Error::Failed("没有打开的项目".into()))
+    ctx.project().ok_or_else(|| Error::Failed(tr!("No project is open", "没有打开的项目")))
 }
 
 impl PatchExport {
@@ -248,23 +256,26 @@ impl PatchExport {
     fn prepare(&mut self, ctx: &Invocation, base: Base) -> Result<Option<Pending>, Error> {
         let project = project_of(ctx)?;
         let task = host::begin_task("PatchExport", true);
-        task.report(0, None, Some("读取改动…"));
+        task.report(0, None, Some(&tr!("Reading changes…", "读取改动…")));
         let io = HostIo::new(&project, &task)?;
         let pending = match base {
             Base::Selection(paths) => {
                 let rel: Vec<String> = paths.iter().filter_map(|p| patch::to_rel(&io, p)).collect();
                 if rel.is_empty() {
-                    tell("没有选中项目里的文件");
+                    tell(&tr!("No project files are selected", "没有选中项目里的文件"));
                     return Ok(None);
                 }
                 let (repo, files) = patch::expand(&io, &rel).map_err(to_error)?;
-                let note = files.is_empty().then(|| "所选目录里没有文件".to_string());
-                Pending::new(format!("项目树里选中的 {} 项", rel.len()), repo, files, note)
+                let note = files.is_empty().then(|| tr!("The selected folders contain no files", "所选目录里没有文件"));
+                Pending::new(tr!("{} items selected in the Project view", "项目树里选中的 {} 项", rel.len()), repo, files, note)
             }
             Base::Clipboard => {
                 let text = host::read_clipboard()?.text.unwrap_or_default();
                 if text.trim().is_empty() {
-                    tell("剪贴板是空的。请先在 Git Log 里复制提交号（可多个），或在右侧改动文件列表里选中文件按 ⌘C，再按 ⌘⌥⇧X。");
+                    tell(&tr!(
+                        "The clipboard is empty. Copy one or more commit hashes in Git Log, or select files in its changed-files list and press ⌘C / Ctrl+C, then press ⌘⌥⇧X / Ctrl+Alt+Shift+X.",
+                        "剪贴板是空的。请先在 Git Log 里复制提交号（可多个），或在右侧改动文件列表里选中文件按 ⌘C，再按 ⌘⌥⇧X。"
+                    ));
                     return Ok(None);
                 }
                 let repo = patch::locate_repo(&io).map_err(to_error)?;
@@ -276,8 +287,8 @@ impl PatchExport {
                     None => {
                         let (files, missing) = patch::match_names(&io, &repo, &text).map_err(to_error)?;
                         let note = (!missing.is_empty())
-                            .then(|| format!("这些在后端项目里找不到，已跳过：{}", missing.join("、")));
-                        Pending::new("剪贴板里的文件".into(), repo, files, note)
+                            .then(|| tr!("Not found in the backend project, skipped: {}", "这些在后端项目里找不到，已跳过：{}", i18n::join(&missing)));
+                        Pending::new(tr!("Files from the clipboard", "剪贴板里的文件"), repo, files, note)
                     }
                 }
             }
@@ -287,7 +298,7 @@ impl PatchExport {
             }
             Base::Ask => {
                 let repo = patch::locate_repo(&io).map_err(to_error)?;
-                let mut bases = vec![("WORKTREE".to_string(), "未提交的改动".to_string())];
+                let mut bases = vec![("WORKTREE".to_string(), tr!("Uncommitted changes", "未提交的改动"))];
                 bases.extend(
                     patch::commits(&io, &repo)
                         .map_err(to_error)?
@@ -309,15 +320,15 @@ impl PatchExport {
     /// 收集文件、打包，把 zip 交给页面去「另存为」
     fn do_export(&mut self, ctx: &Invocation, settings: &Settings) -> Result<(), Error> {
         let project = project_of(ctx)?;
-        let p = self.pending.as_ref().ok_or_else(|| Error::Failed("还没有要导出的文件".into()))?;
+        let p = self.pending.as_ref().ok_or_else(|| Error::Failed(tr!("Nothing to export yet", "还没有要导出的文件")))?;
         let selected: Vec<String> =
             p.files.iter().zip(&p.checked).filter(|(_, c)| **c).map(|(f, _)| f.clone()).collect();
         if selected.is_empty() {
-            return Err(Error::Failed("没有勾选任何文件".into()));
+            return Err(Error::Failed(tr!("No files are ticked", "没有勾选任何文件")));
         }
         settings.save();
-        let task = host::begin_task("导出增量补丁", true);
-        task.report(0, None, Some("收集 class 并打包…"));
+        let task = host::begin_task(&tr!("Exporting patch", "导出增量补丁"), true);
+        task.report(0, None, Some(&tr!("Collecting classes and zipping…", "收集 class 并打包…")));
         let io = HostIo::new(&project, &task)?;
         let built = patch::build(&io, &p.repo, &selected, &settings.structure, settings.source).map_err(to_error)?;
         drop(task);
@@ -358,7 +369,7 @@ impl PatchExport {
             "hashes" => {
                 let value = lines.collect::<Vec<_>>().join(" ");
                 let hashes = commit_hashes(&value)
-                    .ok_or_else(|| Error::Failed("提交号要是 7–40 位的十六进制，多个用空格或逗号分开".into()))?;
+                    .ok_or_else(|| Error::Failed(tr!("Commit hashes are 7–40 hex digits, separated by spaces or commas", "提交号要是 7–40 位的十六进制，多个用空格或逗号分开")))?;
                 let project = project_of(ctx)?;
                 let task = host::begin_task("PatchExport", true);
                 let io = HostIo::new(&project, &task)?;
@@ -389,13 +400,14 @@ impl PatchExport {
                 let source = lines.next() == Some("yes");
                 let picked: Vec<usize> =
                     lines.next().unwrap_or_default().split(',').filter_map(|i| i.trim().parse().ok()).collect();
-                if !STRUCTURES.iter().any(|(k, _)| *k == structure) {
-                    return Err(Error::Failed(format!("未知的目录结构 {structure}")));
+                if !STRUCTURES.contains(&structure.as_str()) {
+                    return Err(Error::Failed(tr!("Unknown folder layout {structure}", "未知的目录结构 {structure}")));
                 }
                 if let Some(p) = &mut self.pending {
                     p.checked = (0..p.files.len()).map(|i| picked.contains(&i)).collect();
                 }
-                let _ = host::post_view_message(VIEW, r#"{"op":"busy","text":"收集 class 并打包…"}"#);
+                let busy = tr!("Collecting classes and zipping…", "收集 class 并打包…");
+                let _ = host::post_view_message(VIEW, &format!(r#"{{"op":"busy","text":{}}}"#, js(&busy)));
                 self.do_export(ctx, &Settings { structure, source })?;
                 return Ok(());
             }
@@ -403,12 +415,17 @@ impl PatchExport {
                 // 页面「另存为」完成：saved / 路径
                 let path = lines.next().unwrap_or_default().to_string();
                 if let Some((name, count, warnings)) = self.built.take() {
-                    let mut body = format!("{count} 个文件 → {}", if path.is_empty() { name } else { path });
+                    let mut body = tr!("{count} files → {}", "{count} 个文件 → {}", if path.is_empty() { name } else { path });
                     if !warnings.is_empty() {
-                        body.push_str(&format!("\n\n注意：\n{}", warnings.join("\n")));
+                        body.push_str(&tr!("\n\nNote:\n{}", "\n\n注意：\n{}", warnings.join("\n")));
                     }
                     let level = if warnings.is_empty() { NotificationLevel::Info } else { NotificationLevel::Warning };
-                    host::notify(level, "增量补丁已导出", &body);
+                    let title = tr!("Patch exported", "增量补丁已导出");
+                    // 对话框随后就关了：通知发到项目窗口，不跟着对话框消失
+                    let shown = project_of(ctx).and_then(|p| p.notify(level, &title, &body, &[]));
+                    if shown.is_err() {
+                        host::notify(level, &title, &body);
+                    }
                 }
                 let _ = host::post_view_message(VIEW, r#"{"op":"done"}"#);
                 return Ok(());
@@ -436,7 +453,8 @@ impl PatchExport {
             field("files", "[]".into());
         }
         field("hashes", js(&self.hashes));
-        field("structures", list(STRUCTURES.iter().map(|(k, d)| format!(r#"{{"key":{},"label":{}}}"#, js(k), js(d))).collect()));
+        field("structures", list(STRUCTURES.iter().map(|k| format!(r#"{{"key":{},"label":{}}}"#, js(k), js(&structure_label(k)))).collect()));
+        field("lang", js(i18n::lang()));
         field("settings", format!(r#"{{"structure":{},"source":{}}}"#, js(&settings.structure), settings.source));
         out.push('}');
         out
@@ -447,16 +465,16 @@ impl PatchExport {
 fn list_base(io: &dyn Io, repo: &str, base: &str, bases: Vec<(String, String)>) -> Result<Pending, Error> {
     let listing = patch::list(io, repo, base).map_err(to_error)?;
     let what = describe_base(base);
-    let repo_dir = if repo.is_empty() { "项目根目录".to_string() } else { repo.to_string() };
+    let repo_dir = if repo.is_empty() { tr!("(project root)", "项目根目录") } else { repo.to_string() };
     let mut notes = Vec::new();
     if !listing.missing.is_empty() {
-        notes.push(format!("这些提交号在后端仓库 {repo_dir} 里找不到：{}", listing.missing.join("、")));
+        notes.push(tr!("These commits are not in the backend repository {repo_dir}: {}", "这些提交号在后端仓库 {repo_dir} 里找不到：{}", i18n::join(&listing.missing)));
     }
     if listing.files.is_empty() {
         notes.push(if listing.outside > 0 && listing.missing.is_empty() {
-            format!("{what}没有改到后端 Maven 项目 {repo_dir} 里的文件（有 {} 个改动在它外面，比如前端）。", listing.outside)
+            tr!("{what}: no files changed in the backend Maven project {repo_dir} ({} changes are outside it, e.g. frontend).", "{what}没有改到后端 Maven 项目 {repo_dir} 里的文件（有 {} 个改动在它外面，比如前端）。", listing.outside)
         } else {
-            format!("{what}在后端 Maven 项目 {repo_dir} 里没有改动文件（已删除的文件不算）。")
+            tr!("{what}: no changed files in the backend Maven project {repo_dir} (deleted files are not counted).", "{what}在后端 Maven 项目 {repo_dir} 里没有改动文件（已删除的文件不算）。")
         });
     }
     let note = (!notes.is_empty()).then(|| notes.join("\n"));
@@ -476,23 +494,29 @@ fn js(s: &str) -> String {
 fn report(result: Result<(), Error>) {
     match result {
         Ok(()) | Err(Error::Cancelled) => {}
-        Err(e) => host::notify(NotificationLevel::Error, "PatchExport 出错", &error_text(e)),
+        Err(e) => host::notify(NotificationLevel::Error, &tr!("PatchExport failed", "PatchExport 出错"), &error_text(e)),
     }
 }
 
 fn error_text(e: Error) -> String {
     match e {
-        Error::Denied(what) => format!(
+        Error::Denied(what) => tr!(
+            "Permission denied ({what}). Open Settings › Plugins › PatchExport, click Review Permissions and allow them, \
+             and make sure the project is trusted (not in Restricted Mode).",
             "权限不足（{what}）。请到 Settings › Plugins › PatchExport 点 Review Permissions 授权，\
              并确认当前项目已信任（不在 Restricted Mode）。"
         ),
         other => {
             let text = other.to_string();
             if text.contains("process:git") && text.contains("not found on PATH") {
-                "找不到 git。请安装 Git（Windows：Git for Windows），然后在 Settings › Plugins › PatchExport \
-                 里取消再重新勾选 process:git，或者直接为它选择 git 程序（Windows 一般是 \
-                 C:\\Program Files\\Git\\cmd\\git.exe）。"
-                    .to_string()
+                tr!(
+                    "Git was not found. Install Git (on Windows: Git for Windows), then in Settings › Plugins › PatchExport \
+                     clear and re-select process:git, or pick the git program for it (on Windows usually \
+                     C:\\Program Files\\Git\\cmd\\git.exe).",
+                    "找不到 git。请安装 Git（Windows：Git for Windows），然后在 Settings › Plugins › PatchExport \
+                     里取消再重新勾选 process:git，或者直接为它选择 git 程序（Windows 一般是 \
+                     C:\\Program Files\\Git\\cmd\\git.exe）。"
+                )
             } else {
                 text
             }
@@ -502,11 +526,12 @@ fn error_text(e: Error) -> String {
 
 impl Plugin for PatchExport {
     fn run_command(&mut self, id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+        i18n::set_locale(&host::locale());
         let branch_ref = || {
             ctx.git_action_context()
                 .and_then(|c| c.branch)
                 .map(|b| b.full_ref)
-                .ok_or_else(|| Error::Failed("没有拿到所选分支".into()))
+                .ok_or_else(|| Error::Failed(tr!("Could not get the selected branch", "没有拿到所选分支")))
         };
         let result = match id {
             "export" => self.open(ctx, Base::Ask),
@@ -530,6 +555,7 @@ impl Views for PatchExport {
     }
 
     fn handle(&mut self, _view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        i18n::set_locale(&host::locale());
         if event.closed() {
             self.pending = None;
             self.built = None;
@@ -545,7 +571,7 @@ impl Views for PatchExport {
             let message = error_text(e);
             // 优先在对话框里显示；对话框已关就弹通知
             if host::post_view_message(VIEW, &format!(r#"{{"op":"error","message":{}}}"#, js(&message))).is_err() {
-                host::notify(NotificationLevel::Error, "PatchExport 出错", &message);
+                host::notify(NotificationLevel::Error, &tr!("PatchExport failed", "PatchExport 出错"), &message);
             }
         }
         Ok(())
