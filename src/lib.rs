@@ -28,7 +28,7 @@ mod zip;
 use base64::Engine as _;
 use openidea_plugin::host::{self, Project};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Error, Invocation, NotificationLevel, Plugin, register_plugin};
+use openidea_plugin::{Error, Invocation, NotificationAction, NotificationLevel, Plugin, register_plugin};
 use patch::Io;
 
 /// 文件从哪来
@@ -415,15 +415,24 @@ impl PatchExport {
                 // 页面「另存为」完成：saved / 路径
                 let path = lines.next().unwrap_or_default().to_string();
                 if let Some((name, count, warnings)) = self.built.take() {
-                    let mut body = tr!("{count} files → {}", "{count} 个文件 → {}", if path.is_empty() { name } else { path });
+                    let mut body = tr!("{count} files → {}", "{count} 个文件 → {}", if path.is_empty() { name } else { path.clone() });
                     if !warnings.is_empty() {
                         body.push_str(&tr!("\n\nNote:\n{}", "\n\n注意：\n{}", warnings.join("\n")));
                     }
                     let level = if warnings.is_empty() { NotificationLevel::Info } else { NotificationLevel::Warning };
                     let title = tr!("Patch exported", "增量补丁已导出");
                     // 对话框随后就关了：通知发到项目窗口，不跟着对话框消失
-                    let shown = project_of(ctx).and_then(|p| p.notify(level, &title, &body, &[]));
-                    if shown.is_err() {
+                    // 「打开所在文件夹」按钮：运行本插件的 reveal-export 命令，参数是保存路径
+                    let actions: Vec<NotificationAction> = if path.is_empty() {
+                        Vec::new()
+                    } else {
+                        remember("last.path", &path);
+                        let mut a = NotificationAction::new(tr!("Show in Folder", "打开所在文件夹"), "reveal-export");
+                        a.argument = Some(path.clone());
+                        vec![a]
+                    };
+                    let shown = project_of(ctx).and_then(|p| p.notify(level, &title, &body, &actions));
+                    if shown.is_err() && host::notify_with_actions(level, &title, &body, &actions).is_err() {
                         host::notify(level, &title, &body);
                     }
                 }
@@ -490,6 +499,26 @@ fn js(s: &str) -> String {
     format!("\"{}\"", openidea_plugin::text::escape_json(s))
 }
 
+/// 借用 OpenIDEA 自带的「在 Finder / 资源管理器中显示」，Mac 和 Windows 都能用（需要可选权限 ide.commands）
+fn reveal_export(arg: Option<&str>) -> Result<(), Error> {
+    let path = arg.map(str::to_string).filter(|p| !p.is_empty()).or_else(|| remembered("last.path"));
+    let Some(path) = path else {
+        tell(&tr!("Nothing has been exported yet", "还没有导出过补丁"));
+        return Ok(());
+    };
+    match host::execute_command("project.revealInFinder", Some(&path)) {
+        Ok(_) => Ok(()),
+        Err(Error::Denied(_)) => {
+            tell(&tr!(
+                "To open the folder, allow the optional permission ide.commands in Settings › Plugins › PatchExport › Review Permissions.\n\nThe patch is at: {path}",
+                "要打开所在文件夹，请在 Settings › Plugins › PatchExport › Review Permissions 里允许可选权限 ide.commands。\n\n补丁位置：{path}"
+            ));
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// 失败原因由插件自己弹通知（IDE 对「权限拒绝」类错误不弹）
 fn report(result: Result<(), Error>) {
     match result {
@@ -542,6 +571,8 @@ impl Plugin for PatchExport {
             "export-branch-tip" => branch_ref().and_then(|r| self.open(ctx, Base::Given(format!("COMMIT:{r}")))),
             // 项目树右键：选中的文件 / 目录
             "export-selected" => self.open(ctx, Base::Selection(ctx.selected_paths())),
+            // 通知上的「打开所在文件夹」，或命令面板：在 Finder / 资源管理器里选中导出的 zip
+            "reveal-export" => reveal_export(_arg),
             _ => return Err(Error::NotFound(format!("command {id}"))),
         };
         report(result);

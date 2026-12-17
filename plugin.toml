@@ -3,7 +3,7 @@ name = "PatchExport 增量补丁导出 (Incremental Patch Export)"
 version = "0.8.1"
 description = "Export incremental deployment patches for Maven projects, like IDEA's MyPatcher: pick uncommitted changes, one or more commits, a branch or files in the Project view, tick files, choose a folder layout, and save the changed .class files (with inner classes), resources and web files as classes.zip, WEB-INF.zip or patch.zip."
 homepage = "https://github.com/ste-lin/openidea-patch-export"
-change-notes = "0.8.1: The interface follows OpenIDEA's language (English or Chinese). A notification in the project window confirms each export.\n0.8.0: No sh needed, so Windows works with Git installed; the plugin builds the zip and asks where to save it; inner classes are read from the class files. Compile in the IDE before exporting."
+change-notes = "0.8.1: The interface follows OpenIDEA's language (English or Chinese). A notification in the project window confirms each export, with a Show in Folder button (Finder on macOS, Explorer on Windows; needs the optional ide.commands permission).\n0.8.0: No sh needed, so Windows works with Git installed; the plugin builds the zip and asks where to save it; inner classes are read from the class files. Compile in the IDE before exporting."
 icon = "icons/export.svg"
 license = "MIT"
 categories = ["tools", "vcs"]
@@ -13,12 +13,14 @@ wasm = "dist/plugin.wasm"
 
 [capabilities]
 required = ["project.read", "vcs.read", "process:git", "storage", "clipboard.read"]
+optional = ["ide.commands"]
 
 [capabilities.reasons]
 "project.read" = "Find the Maven project and read changed sources, resources and compiled classes in target/classes."
 "vcs.read" = "Get the branch you right-clicked in the Git branches menu."
 "process:git" = "Run read-only git commands (diff --name-only, diff-tree, log, ls-files, rev-parse, show-ref) to list changed files and commits; never modifies the repository or uses the network."
 "storage" = "Remember your last folder layout and whether to include sources."
+"ide.commands" = "Optional. Only runs OpenIDEA's own Reveal in Finder / Explorer action on the exported zip, when you click Show in Folder on the export notification. Exporting works without it."
 "clipboard.read" = "Read commit hashes or file names you copied from Git Log, only when you press the shortcut or the Read clipboard button."
 
 [[contributes.dialogs]]
@@ -84,3 +86,8 @@ submenu = "PatchExport"
 [[contributes.menus]]
 menu = "mainToolbar"
 command = "export"
+
+[[contributes.commands]]
+id = "reveal-export"
+title = "PatchExport: Show Last Export in Folder"
+category = "PatchExport"

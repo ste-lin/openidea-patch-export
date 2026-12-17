@@ -18,6 +18,10 @@ are already in `target/classes`. It does not run Maven.
 
 ## How to use
 
+The interface follows OpenIDEA's language (English or Chinese).
+After each export a notification in the project window shows the file count and path, with a
+**Show in Folder** button (Finder on macOS, Explorer on Windows).
+
 Every entry point opens the **PatchExport dialog** in the middle of the screen. Everything is
 on one page and every field has a default, so usually you just press **Export…**.
 
@@ -84,6 +88,7 @@ repository root may be above the project.
 | `vcs.read` | Low | Gets the branch you right-clicked in the Git branches menu. |
 | `project.read` | Low | Finds the Maven project and reads changed sources, resources and compiled classes in `target/classes`. |
 | `storage` | Low | Remembers your last folder layout and the "include sources" option. |
+| `ide.commands` (optional) | High | Used only by the **Show in Folder** button on the export notification: it runs OpenIDEA's own *Reveal in Finder / Explorer* action on the saved zip. No other IDE action is run. If you don't allow it, exporting works the same and the notification shows the saved path. |
 
 The plugin has no network access and no file-system write permission: the zip is built in
 memory and you save it through OpenIDEA's save-as dialog.
